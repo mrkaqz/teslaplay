@@ -2,10 +2,10 @@ name: Build and Publish Docker Image
 
 on:
   push:
-    branches: [main, claude/initial-app]
+    branches: [main]
     tags: ['v*']
   pull_request:
-    branches: [main, claude/initial-app]
+    branches: [main]
   workflow_dispatch:
 
 env:
