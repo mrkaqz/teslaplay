@@ -5,8 +5,10 @@ import { Readable } from 'node:stream';
 import { ID_RE } from './youtube.js';
 import { createYtDlpResolver } from './ytdlp.js';
 
+export const AUDIO_FORMAT = 'bestaudio[ext=m4a]/bestaudio[acodec=opus]/bestaudio';
+
 export function ytDlpResolver(opts) {
-  const resolve = createYtDlpResolver({ ...opts, format: 'bestaudio[ext=m4a]/bestaudio[acodec=opus]/bestaudio' });
+  const resolve = createYtDlpResolver({ ...opts, format: AUDIO_FORMAT });
   return async (id) => (await resolve(id))[0];
 }
 

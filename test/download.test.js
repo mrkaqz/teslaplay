@@ -133,3 +133,29 @@ describe('unmerged download', () => {
     expect(d.status(VID)).toMatchObject({ state: 'error', error: 'video and audio were not merged' });
   });
 });
+
+describe('audio download', () => {
+  it('is kept apart from the video and served with byte ranges', async () => {
+    const c = clock();
+    const yt = fakeYtDlp();
+    const app = await buildApp({
+      cfg: makeCfg({ dataDir: tmp() }), store: store(c.now), logger: false, spawnYtDlp: yt.spawn,
+      audioResolve: async () => { throw new Error('should not be called'); },
+    });
+    const login = await app.inject({ method: 'POST', url: '/api/login', payload: { password: 'pw-123' } });
+    const headers = { cookie: `tp_session=${login.cookies.find((x) => x.name === 'tp_session').value}` };
+    await app.inject({ method: 'POST', url: `/api/download/${VID}?kind=audio`, headers });
+    yt.procs[0].finish(0, '0000ftypM4A-0123456789');
+    expect((await app.inject({ url: `/api/download/${VID}?kind=audio`, headers })).json().state).toBe('ready');
+    expect((await app.inject({ url: `/api/download/${VID}`, headers })).json().state).toBe('none');
+
+    const full = await app.inject({ url: `/api/audio/${VID}`, headers });
+    expect([full.statusCode, full.headers['content-type'], full.body.length]).toEqual([200, 'audio/mp4', 22]);
+    const part = await app.inject({ url: `/api/audio/${VID}`, headers: { ...headers, range: 'bytes=4-7' } });
+    expect([part.statusCode, part.body, part.headers['content-range']]).toEqual([206, 'ftyp', 'bytes 4-7/22']);
+    const tail = await app.inject({ url: `/api/audio/${VID}`, headers: { ...headers, range: 'bytes=-3' } });
+    expect(tail.body).toBe('789');
+    expect((await app.inject({ url: `/api/audio/${VID}`, headers: { ...headers, range: 'bytes=99-' } })).statusCode).toBe(416);
+    await app.close();
+  });
+});

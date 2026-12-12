@@ -1,4 +1,4 @@
-// Downloads a whole video into the data folder before it is played, so playback
+// Downloads a whole video, or just its audio, into the data folder before it is played, so playback
 // never depends on YouTube while watching. Old files are removed to stay under a size limit.
 import { spawn as nodeSpawn } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync, utimesSync } from 'node:fs';
@@ -8,17 +8,18 @@ const PROGRESS = 'download:TP|%(info.vcodec)s|%(progress.downloaded_bytes)s|%(pr
 const MAX_RUNNING = 2;
 
 export function createDownloads({
-  dir, format, ytDlpPath = 'yt-dlp', maxBytes = 5 * 1024 ** 3, spawn = nodeSpawn, log = () => {}, now = () => Date.now(),
+  dir, format, audioFormat = 'bestaudio', ytDlpPath = 'yt-dlp', maxBytes = 5 * 1024 ** 3, spawn = nodeSpawn, log = () => {}, now = () => Date.now(),
 }) {
-  const jobs = new Map(); // id -> { state, stage, percent, bytes, error, proc }
+  const jobs = new Map(); // key -> { state, stage, percent, bytes, error, proc }
   let prepared = false;
 
-  const fileFor = (id) => join(dir, `${id}.media`);
-  const partFor = (id) => join(dir, `.part-${id}`);
+  const keyFor = (id, kind) => (kind === 'audio' ? `${id}.audio` : id);
+  const fileFor = (id, kind) => join(dir, kind === 'audio' ? `${id}.audio` : `${id}.media`);
+  const partFor = (key) => join(dir, `.part-${key}`);
 
-  // Returns the finished file for a video, or null.
-  function file(id) {
-    const path = fileFor(id);
+  // Returns the finished file for a video (kind 'video' or 'audio'), or null.
+  function file(id, kind = 'video') {
+    const path = fileFor(id, kind);
     if (!existsSync(path)) return null;
     const t = new Date(now());
     try { utimesSync(path, t, t); } catch { /* only affects which file is removed first */ }
@@ -34,7 +35,7 @@ export function createDownloads({
   }
 
   function prune() {
-    const files = readdirSync(dir).filter((n) => n.endsWith('.media'))
+    const files = readdirSync(dir).filter((n) => n.endsWith('.media') || n.endsWith('.audio'))
       .map((n) => ({ path: join(dir, n), ...statSync(join(dir, n)) }))
       .sort((a, b) => b.mtimeMs - a.mtimeMs);
     let total = 0;
@@ -47,32 +48,33 @@ export function createDownloads({
 
   const view = (job) => ({ state: job.state, stage: job.stage, percent: job.percent, bytes: job.bytes, error: job.error });
 
-  function status(id) {
-    if (file(id)) return { state: 'ready', percent: 100 };
-    const job = jobs.get(id);
+  function status(id, kind = 'video') {
+    if (file(id, kind)) return { state: 'ready', percent: 100 };
+    const job = jobs.get(keyFor(id, kind));
     return job ? view(job) : { state: 'none' };
   }
 
-  function start(id) {
-    if (file(id)) return { state: 'ready', percent: 100 };
-    const old = jobs.get(id);
+  function start(id, kind = 'video') {
+    if (file(id, kind)) return { state: 'ready', percent: 100 };
+    const key = keyFor(id, kind);
+    const old = jobs.get(key);
     if (old && old.state !== 'error') return view(old);
 
     prepare();
     // Someone who keeps picking other videos shouldn't pile up downloads.
     const running = [...jobs].filter(([, j]) => j.state !== 'error');
-    for (const [otherId, j] of running.slice(0, Math.max(0, running.length - MAX_RUNNING + 1))) cancel(otherId, j);
+    for (const [otherKey, j] of running.slice(0, Math.max(0, running.length - MAX_RUNNING + 1))) cancel(otherKey, j);
 
-    const part = partFor(id);
+    const part = partFor(key);
     rmSync(part, { recursive: true, force: true });
     mkdirSync(part, { recursive: true });
-    const job = { state: 'downloading', stage: 'video', percent: 0, bytes: 0, error: null, proc: null };
-    jobs.set(id, job);
+    const job = { state: 'downloading', stage: kind, percent: 0, bytes: 0, error: null, proc: null };
+    jobs.set(key, job);
     const startedAt = now();
-    log(`download ${id} started`);
+    log(`download ${key} started`);
 
     const proc = spawn(ytDlpPath, [
-      '-f', format, '--merge-output-format', 'mkv', '--no-playlist', '--no-mtime', '--js-runtimes', 'node',
+      '-f', kind === 'audio' ? audioFormat : format, '--merge-output-format', 'mkv', '--no-playlist', '--no-mtime', '--js-runtimes', 'node',
       '--newline', '--progress-template', PROGRESS, '-o', join(part, 'video.%(ext)s'),
       `https://www.youtube.com/watch?v=${id}`,
     ], { stdio: ['ignore', 'pipe', 'pipe'] });
@@ -107,29 +109,29 @@ export function createDownloads({
     });
 
     const fail = (message) => {
-      if (jobs.get(id) !== job) return;
+      if (jobs.get(key) !== job) return;
       job.state = 'error';
       job.error = message;
       rmSync(part, { recursive: true, force: true });
-      log(`download ${id} failed: ${message}`);
+      log(`download ${key} failed: ${message}`);
     };
     proc.on('error', (err) => fail(err.message));
     proc.on('close', (code) => {
-      if (jobs.get(id) !== job || job.state === 'error') return; // cancelled or already failed
+      if (jobs.get(key) !== job || job.state === 'error') return; // cancelled or already failed
       if (code !== 0) return fail(lastError || `yt-dlp exited with code ${code}`);
       try {
         const files = readdirSync(part).map((n) => ({ name: n, path: join(part, n), size: statSync(join(part, n)).size }));
-        log(`download ${id} files: ${files.map((f) => `${f.name} ${(f.size / 1e6).toFixed(1)}MB`).join(', ')}`);
+        log(`download ${key} files: ${files.map((f) => `${f.name} ${(f.size / 1e6).toFixed(1)}MB`).join(', ')}`);
         // Separate video and audio files left behind mean they were never merged:
         // keeping only the biggest would play without sound.
         if (files.length > 1) return fail('video and audio were not merged');
         const [biggest] = files;
         if (!biggest?.size) return fail('yt-dlp produced no file');
-        renameSync(biggest.path, fileFor(id));
-        file(id);
+        renameSync(biggest.path, fileFor(id, kind));
+        file(id, kind);
         rmSync(part, { recursive: true, force: true });
-        jobs.delete(id);
-        log(`download ${id} finished: ${(biggest.size / 1e6).toFixed(1)} MB in ${((now() - startedAt) / 1000).toFixed(0)}s`);
+        jobs.delete(key);
+        log(`download ${key} finished: ${(biggest.size / 1e6).toFixed(1)} MB in ${((now() - startedAt) / 1000).toFixed(0)}s`);
         prune();
       } catch (e) {
         fail(e.message);
@@ -138,14 +140,14 @@ export function createDownloads({
     return view(job);
   }
 
-  function cancel(id, job) {
-    jobs.delete(id);
+  function cancel(key, job) {
+    jobs.delete(key);
     try { job.proc?.kill('SIGKILL'); } catch { /* already gone */ }
-    rmSync(partFor(id), { recursive: true, force: true });
-    log(`download ${id} cancelled`);
+    rmSync(partFor(key), { recursive: true, force: true });
+    log(`download ${key} cancelled`);
   }
 
-  const stop = () => { for (const [id, job] of jobs) if (job.state !== 'error') cancel(id, job); };
+  const stop = () => { for (const [key, job] of jobs) if (job.state !== 'error') cancel(key, job); };
 
   return { file, status, start, stop };
 }

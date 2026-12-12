@@ -9,7 +9,8 @@ import { createAuth } from './auth.js';
 import { createSettings, MIN_PASSWORD } from './settings.js';
 import { createGoogle, GoogleError } from './google.js';
 import { createYouTube, ID_RE, CHANNEL_RE, LIST_RE } from './youtube.js';
-import { createAudio, ytDlpResolver } from './audio.js';
+import { createAudio, ytDlpResolver, AUDIO_FORMAT } from './audio.js';
+import { sendMedia } from './sendmedia.js';
 import { createVideoStream, ytDlpVideoResolver, VIDEO_FORMAT } from './stream.js';
 import { createDownloads } from './downloads.js';
 import { createDebugLog } from './debuglog.js';
@@ -31,6 +32,7 @@ export async function buildApp({ cfg, store, fetch = globalThis.fetch, audioReso
   const downloads = createDownloads({
     dir: join(cfg.dataDir || './data', 'videos'),
     format: VIDEO_FORMAT,
+    audioFormat: AUDIO_FORMAT,
     ytDlpPath: cfg.ytDlpPath,
     maxBytes: (cfg.videoCacheMb || 5000) * 1024 * 1024,
     spawn: spawnYtDlp,
@@ -182,13 +184,16 @@ export async function buildApp({ cfg, store, fetch = globalThis.fetch, audioReso
 
   app.get('/api/audio/:id', async (req, reply) => {
     if (!cfg.audioEnabled) return reply.code(404).send({ error: 'audio mode is off' });
-    return audio.handle(req, reply);
+    const file = ID_RE.test(req.params.id) && downloads.file(req.params.id, 'audio');
+    return file ? sendMedia(req, reply, file) : audio.handle(req, reply);
   });
 
   // ---- download before playing ----
   const download = (action) => async (req, reply) => {
-    if (cfg.videoStreamEnabled === false) return reply.code(404).send({ error: 'video stream is off' });
-    return ID_RE.test(req.params.id) ? action(req.params.id) : bad(reply, 'video id');
+    const kind = req.query.kind === 'audio' ? 'audio' : 'video';
+    if (kind === 'video' && cfg.videoStreamEnabled === false) return reply.code(404).send({ error: 'video stream is off' });
+    if (kind === 'audio' && !cfg.audioEnabled) return reply.code(404).send({ error: 'audio mode is off' });
+    return ID_RE.test(req.params.id) ? action(req.params.id, kind) : bad(reply, 'video id');
   };
   app.post('/api/download/:id', download(downloads.start));
   app.get('/api/download/:id', download(downloads.status));

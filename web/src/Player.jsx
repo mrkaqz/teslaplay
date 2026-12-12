@@ -4,6 +4,7 @@ import { go } from './router.js';
 import { CanvasVideoView } from './CanvasVideoView.jsx';
 import { supportsWebCodecs } from './canvasEngine.js';
 import { note } from './log.js';
+import { downloadLabel, fetchWhole, waitForDownload } from './download.js';
 
 let ytReady;
 function loadYouTubeApi() {
@@ -60,9 +61,12 @@ function AudioView({ video, start, posRef, onEnded, onNext }) {
   const [needTap, setNeedTap] = useState(false);
   const [err, setErr] = useState(null);
   const [time, setTime] = useState(start || 0);
+  const [src, setSrc] = useState(null);
+  const [loading, setLoading] = useState('กำลังเตรียมดาวน์โหลด…');
 
   useEffect(() => {
     const a = el.current;
+    if (!a) return undefined; // live stream: there is no player
     const onMeta = () => {
       if (start) a.currentTime = start;
       a.play().then(() => setNeedTap(false), () => setNeedTap(true));
@@ -70,18 +74,52 @@ function AudioView({ video, start, posRef, onEnded, onNext }) {
     const onTime = () => { posRef.current = a.currentTime; setTime(a.currentTime); };
     a.addEventListener('loadedmetadata', onMeta);
     a.addEventListener('timeupdate', onTime);
+
+    let cancelled = false;
+    let blobUrl = null;
+    const abort = new AbortController();
+    const direct = `/api/audio/${video.id}`;
+    // First the server downloads the audio, then this browser loads the whole file.
+    (async () => {
+      const ready = await waitForDownload(api, video.id, {
+        kind: 'audio', isCancelled: () => cancelled, onProgress: (job) => setLoading(downloadLabel(job)),
+      });
+      if (!ready || cancelled) return;
+      let url = direct;
+      try {
+        setLoading('กำลังโหลดลงเครื่อง…');
+        const blob = await fetchWhole(direct, { signal: abort.signal, onProgress: (p) => setLoading(`กำลังโหลดลงเครื่อง ${p}%`) });
+        if (blob) url = blobUrl = URL.createObjectURL(blob);
+      } catch (e) {
+        if (cancelled) return;
+        note(`audio player ${video.id}: could not load the whole file (${e.message}), streaming it instead`);
+      }
+      if (cancelled) return;
+      setLoading(null);
+      setSrc(url);
+    })().catch((e) => {
+      if (cancelled) return;
+      note(`audio player ${video.id}: ${e.message}`);
+      setLoading(null);
+      setErr(e.message);
+    });
+
     return () => {
+      cancelled = true;
+      abort.abort();
       a.removeEventListener('loadedmetadata', onMeta);
       a.removeEventListener('timeupdate', onTime);
       if (a.currentTime > 0) posRef.current = a.currentTime;
       a.pause();
       a.removeAttribute('src');
       a.load();
+      if (blobUrl) URL.revokeObjectURL(blobUrl);
     };
   }, [video?.id]);
 
   const toggle = () => {
     const a = el.current;
+    if (!src) return;
     if (a.paused) a.play().then(() => setNeedTap(false), () => setNeedTap(true)); else a.pause();
   };
   const skip = (s) => { el.current.currentTime = Math.max(0, el.current.currentTime + s); };
@@ -93,7 +131,7 @@ function AudioView({ video, start, posRef, onEnded, onNext }) {
     <div class="audio-view">
       <audio
         ref={el}
-        src={`/api/audio/${video.id}`}
+        src={src || undefined}
         preload="auto"
         onPlay={() => setPlaying(true)}
         onPause={() => setPlaying(false)}
@@ -113,6 +151,7 @@ function AudioView({ video, start, posRef, onEnded, onNext }) {
         <button class="btn round" onClick={() => skip(30)}>+30</button>
         <button class="btn round" onClick={onNext}>⏭</button>
       </div>
+      {loading && <><div class="spinner" /><p class="muted">{loading}</p></>}
       {needTap && <p class="muted">แตะ ▶ เพื่อเริ่มเล่น</p>}
       {err && <p class="error">{err}</p>}
     </div>
