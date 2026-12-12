@@ -4,6 +4,9 @@ import { note } from './log.js';
 import { api } from './api.js';
 import { downloadLabel, waitForDownload } from './download.js';
 
+const SYNC_KEY = 'tp:syncMs';
+const storedSync = () => Number(localStorage.getItem(SYNC_KEY)) || 0;
+
 const mmss = (t) => {
   const s = Math.max(0, Math.floor(t || 0));
   const h = Math.floor(s / 3600);
@@ -25,6 +28,18 @@ export function CanvasVideoView({ id, duration = 0, start, posRef, onEnded, onFa
   const [scrub, setScrub] = useState(null);
   const [errMsg, setErrMsg] = useState(null);
   const [isFs, setIsFs] = useState(false);
+  const [syncOpen, setSyncOpen] = useState(false);
+  const [syncMs, setSyncMs] = useState(storedSync);
+  const syncRef = useRef(syncMs);
+  const durationRef = useRef(duration);
+  durationRef.current = duration; // video details may arrive after the first render
+  // Kept on this device: the delay depends on its speakers or Bluetooth.
+  const changeSync = (ms) => {
+    const v = Math.max(-2000, Math.min(2000, ms));
+    syncRef.current = v;
+    setSyncMs(v);
+    localStorage.setItem(SYNC_KEY, String(v));
+  };
 
   useEffect(() => {
     const onFs = () => setIsFs(document.fullscreenElement === stageRef.current);
@@ -49,6 +64,7 @@ export function CanvasVideoView({ id, duration = 0, start, posRef, onEnded, onFa
         videoId: id,
         canvas: canvasRef.current,
         startAt: posRef.current || start || 0,
+        duration: durationRef.current,
         onTime: (t) => {
           posRef.current = t;
           setTime(t);
@@ -57,6 +73,7 @@ export function CanvasVideoView({ id, duration = 0, start, posRef, onEnded, onFa
         onEnded: () => onEnded?.(),
         onLog: (m) => note(`canvas player ${id}: ${m}`),
         onError: fail,
+        getSyncMs: () => syncRef.current,
       });
       engineRef.current = engine;
     };
@@ -129,6 +146,16 @@ export function CanvasVideoView({ id, duration = 0, start, posRef, onEnded, onFa
         </div>
       )}
 
+      {syncOpen && (
+        <div class="canvas-controls sync-row">
+          <span class="small muted">ปรับภาพกับเสียง</span>
+          <button class="btn" onClick={() => changeSync(syncMs + 100)}>ภาพมาก่อนเสียง</button>
+          <button class="btn" onClick={() => changeSync(syncMs - 100)}>เสียงมาก่อนภาพ</button>
+          <span class="time-label">{syncMs > 0 ? '+' : ''}{syncMs} ms</span>
+          <button class="btn" onClick={() => changeSync(0)}>รีเซ็ต</button>
+        </div>
+      )}
+
       <div class="canvas-controls">
         <button class="btn" onClick={togglePlay}>{status === 'playing' ? '❚❚' : '▶'}</button>
         <button class="btn" onClick={() => seekTo(shownTime - 15)}>−15</button>
@@ -150,6 +177,7 @@ export function CanvasVideoView({ id, duration = 0, start, posRef, onEnded, onFa
         <span class="small muted time-label">
           {mmss(shownTime)}{duration > 0 ? ` / ${mmss(duration)}` : ''}
         </span>
+        <button class="btn" onClick={() => setSyncOpen(!syncOpen)}>ซิงค์</button>
         <button class="btn" onClick={toggleFs}>{isFs ? '✕' : '⛶'}</button>
       </div>
     </div>

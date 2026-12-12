@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { insertFrameSorted, outputDelaySec, pickVideoFrame, shouldHoldDownload, supportsWebCodecs, wantsDecode } from '../web/src/canvasEngine.js';
+import { endedEarly, insertFrameSorted, outputDelaySec, pickVideoFrame, shouldHoldDownload, supportsWebCodecs, wantsDecode } from '../web/src/canvasEngine.js';
 
 function fakeFrame(timestamp) {
   let closed = false;
@@ -63,5 +63,13 @@ describe('audio output delay', () => {
     expect(outputDelaySec({ outputLatency: 0.2, baseLatency: 0.05 })).toBeCloseTo(0.25);
     expect(outputDelaySec({})).toBe(0);
     expect(outputDelaySec({ outputLatency: 30 })).toBe(0);
+  });
+});
+
+describe('early end of stream', () => {
+  it('is told apart from the real end', () => {
+    expect(endedEarly({ duration: 213, startSec: 0, receivedSec: 30 })).toBe(true);
+    expect(endedEarly({ duration: 213, startSec: 100, receivedSec: 112 })).toBe(false);
+    expect(endedEarly({ duration: 0, startSec: 0, receivedSec: 30 })).toBe(false);
   });
 });

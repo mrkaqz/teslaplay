@@ -11,6 +11,7 @@ class TeslaPlayAudioProcessor extends AudioWorkletProcessor {
     this.buffered = 0;
     this.samplesPlayed = 0;
     this.tick = 0;
+    this.dropped = 0;
 
     this.port.onmessage = (e) => {
       const msg = e.data;
@@ -20,6 +21,7 @@ class TeslaPlayAudioProcessor extends AudioWorkletProcessor {
         this.buffered = 0;
         this.samplesPlayed = 0;
         this.tick = 0;
+        this.dropped = 0;
         this.port.postMessage({ type: 'clock', samplesPlayed: 0, buffered: 0 });
         return;
       }
@@ -31,6 +33,7 @@ class TeslaPlayAudioProcessor extends AudioWorkletProcessor {
           if (this.buffered === this.cap) {
             this.readIdx = (this.readIdx + 1) % this.cap;
             this.buffered--;
+            this.dropped++;
           }
           this.ringL[this.writeIdx] = left[i];
           this.ringR[this.writeIdx] = right[i];
@@ -67,6 +70,7 @@ class TeslaPlayAudioProcessor extends AudioWorkletProcessor {
         type: 'clock',
         samplesPlayed: this.samplesPlayed,
         buffered: this.buffered,
+        dropped: this.dropped,
       });
     }
     return true;

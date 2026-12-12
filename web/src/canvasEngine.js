@@ -60,17 +60,25 @@ export function outputDelaySec(ctx) {
   return sec > 0 && sec < 1 ? sec : 0;
 }
 
+// The stream stopped well before the end of the video (a dropped connection, for example).
+export const endedEarly = ({ duration, startSec, receivedSec }) => duration > 0 && startSec + receivedSec < duration - 8;
+
+const STALL_SEC = 6;
+const MAX_RESUMES = 5;
+
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 export function createCanvasPlayer({
   videoId,
   canvas,
   startAt = 0,
+  duration = 0, // seconds, 0 if unknown
   onTime,
   onState,
   onEnded,
   onError,
   onLog,
+  getSyncMs = () => 0, // the viewer's own correction: positive holds the picture back
 }) {
   const ctx = canvas.getContext('2d', { alpha: false });
   const AudioCtx = window.AudioContext || window.webkitAudioContext;
@@ -81,6 +89,12 @@ export function createCanvasPlayer({
   let analyser = null;
   let levelTimer = null;
   let drawnUs = 0; // timestamp of the picture on screen
+  let watchdog = null;
+  let still = { at: -1, sec: 0 };
+  let resumes = 0;
+  let resumedAt = 0;
+  let receivedBytes = 0;
+  let suspendedSec = 0;
   let workletUrl = null;
   let abortCtl = null;
   let rafId = null;
@@ -95,6 +109,9 @@ export function createCanvasPlayer({
   let startOffsetSec = Math.max(0, startAt || 0);
   let samplesPlayed = 0;
   let pushedAudioSamples = 0;
+  let queuedAudioSec = 0; // sent to the decoder, decoded or not
+  let droppedAudioSamples = 0;
+  let lastSyncLog = 0;
   let bufferedAudioSamples = 0;
   let sampleRate = 48000;
   let hasAudio = false;
@@ -147,6 +164,7 @@ export function createCanvasPlayer({
       if (e.data?.type === 'clock') {
         samplesPlayed = e.data.samplesPlayed;
         bufferedAudioSamples = e.data.buffered;
+        droppedAudioSamples = e.data.dropped || 0;
       }
     };
     analyser = audioCtx.createAnalyser(); // only used to report the sound level in the debug log
@@ -167,7 +185,7 @@ export function createCanvasPlayer({
     }
 
     // Sound leaves the speakers a little after the audio clock counts it, so the picture waits too.
-    const delaySec = hasAudio ? outputDelaySec(audioCtx) : 0;
+    const delaySec = hasAudio ? outputDelaySec(audioCtx) + getSyncMs() / 1000 : 0;
     const frame = pickVideoFrame(frameQueue, Math.round(Math.max(0, clockSec - delaySec) * 1_000_000));
     if (frame) {
       drawnUs = frame.timestamp;
@@ -179,6 +197,13 @@ export function createCanvasPlayer({
       frame.close();
     }
     pumpVideo();
+
+    if (audioStarted && playing && performance.now() - lastSyncLog > 30_000) {
+      lastSyncLog = performance.now();
+      onLog?.(`sync: at ${currentClockSec().toFixed(0)}s picture ${Math.round((currentClockSec() - drawnUs / 1e6) * 1000)}ms behind the audio clock, `
+        + `output delay ${Math.round(outputDelaySec(audioCtx) * 1000)}ms, correction ${getSyncMs()}ms, `
+        + `audio dropped ${(droppedAudioSamples / sampleRate).toFixed(1)}s`);
+    }
 
     if (
       streamEnded &&
@@ -241,12 +266,59 @@ export function createCanvasPlayer({
     }
   }
 
+  const describe = () => `at ${currentTime().toFixed(1)}s, ${receivedBytes} bytes, audio received ${queuedAudioSec.toFixed(1)}s, `
+    + `played ${(samplesPlayed / sampleRate).toFixed(1)}s, dropped ${(droppedAudioSamples / sampleRate).toFixed(1)}s, `
+    + `video ${frameQueue.length} ready ${pendingVideo.length} waiting, decoders ${videoDecoder?.state}/${audioDecoder?.state}, output ${audioCtx?.state}`;
+
+  // Starts the stream again from the current position after it broke off.
+  function resume(reason) {
+    if (destroyed) return;
+    if (currentTime() - resumedAt > 20) resumes = 0; // it played fine for a while in between
+    onLog?.(`${reason}: ${describe()}`);
+    if (resumes >= MAX_RESUMES) {
+      generation++;
+      abortCtl?.abort();
+      onError?.(new Error('การเล่นหยุดกลางคัน ดูรายละเอียดที่ ตั้งค่า > Debug log'));
+      return;
+    }
+    resumes++;
+    resumedAt = currentTime();
+    startStream(resumedAt);
+  }
+
+  // Once a second: if playback should be moving and isn't, start the stream again.
+  function checkStall() {
+    if (destroyed || !playing || !audioStarted || endedFired) { still = { at: -1, sec: 0 }; return; }
+    if (hasAudio && audioCtx.state !== 'running') {
+      // Give it a moment: right after starting, resume() may not have finished.
+      if (++suspendedSec === 3) {
+        onLog?.(`sound output is ${audioCtx.state}: ${describe()}`);
+        onState?.('needTap');
+      }
+      return;
+    }
+    suspendedSec = 0;
+    const clock = currentClockSec();
+    if (streamEnded || Math.abs(clock - still.at) > 0.05) { still = { at: clock, sec: 0 }; return; }
+    if (++still.sec >= STALL_SEC) {
+      still = { at: -1, sec: 0 };
+      resume('playback stalled');
+    }
+  }
+
   async function startStream(seekSec) {
     const myGen = ++generation;
     startOffsetSec = Math.max(0, seekSec);
     samplesPlayed = 0;
     pushedAudioSamples = 0;
+    queuedAudioSec = 0;
+    droppedAudioSamples = 0;
+    lastSyncLog = performance.now() - 20_000; // first report 10s in
+    drawnUs = 0;
     bufferedAudioSamples = 0;
+    receivedBytes = 0;
+    suspendedSec = 0;
+    still = { at: -1, sec: 0 };
     wallClockElapsedSec = 0;
     wallClockStartMs = performance.now();
     hasAudio = false;
@@ -380,6 +452,7 @@ export function createCanvasPlayer({
             data: s.data,
           }));
         } else {
+          queuedAudioSec += durUs / 1e6;
           audioDecoder.decode(new EncodedAudioChunk({
             type: 'key',
             timestamp: ptsUs,
@@ -392,6 +465,7 @@ export function createCanvasPlayer({
       pumpVideo();
     };
 
+    let streaming = false; // true once the server has started sending
     try {
       const res = await fetch(`/api/stream/${videoId}?start=${startOffsetSec}`, {
         credentials: 'same-origin',
@@ -401,12 +475,15 @@ export function createCanvasPlayer({
         const body = await res.json().catch(() => ({}));
         throw new Error(body.error || `HTTP ${res.status}`);
       }
+      streaming = true;
       const reader = res.body.getReader();
       let offset = 0;
 
       while (!destroyed && myGen === generation) {
         pumpVideo();
-        const audioAheadSec = (pushedAudioSamples - samplesPlayed) / sampleRate;
+        // Counted as soon as it is queued, so a fast download can't overflow the audio buffer.
+        // Sound thrown away by a full buffer will never play, so it isn't "ahead".
+        const audioAheadSec = queuedAudioSec - (samplesPlayed + droppedAudioSamples) / sampleRate;
         if (shouldHoldDownload({ hasAudio, audioAheadSec, pendingVideo: pendingVideo.length })) {
           await sleep(40);
           continue;
@@ -418,11 +495,16 @@ export function createCanvasPlayer({
         buf.fileStart = offset;
         offset += buf.byteLength;
         received = offset;
+        receivedBytes = offset;
         mp4.appendBuffer(buf);
       }
 
       if (destroyed || myGen !== generation) return;
       mp4.flush();
+      if (hasAudio && endedEarly({ duration, startSec: startOffsetSec, receivedSec: queuedAudioSec })) {
+        resume('stream ended early');
+        return;
+      }
       while (pendingVideo.length && !destroyed && myGen === generation) {
         pumpVideo();
         await sleep(40);
@@ -437,11 +519,13 @@ export function createCanvasPlayer({
       streamEnded = true;
     } catch (err) {
       if (err?.name === 'AbortError' || destroyed || myGen !== generation) return;
-      onError?.(err);
+      if (streaming) resume(`stream broke off (${err.message})`);
+      else onError?.(err);
     }
   }
 
   rafId = requestAnimationFrame(drawLoop);
+  watchdog = setInterval(checkStall, 1000);
   startStream(startOffsetSec);
 
   return {
@@ -471,6 +555,7 @@ export function createCanvasPlayer({
     currentTime,
     destroy() {
       destroyed = true;
+      clearInterval(watchdog);
       clearTimeout(stallTimer);
       clearInterval(levelTimer);
       pendingVideo = [];

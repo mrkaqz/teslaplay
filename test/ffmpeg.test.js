@@ -43,8 +43,6 @@ describe.skipIf(!hasFfmpeg)('ffmpeg output', () => {
 
   for (const start of [0, 12.3, 18]) {
     it(`keeps sound and picture together when starting at ${start}s`, () => {
-      // For comparison in the build log: the same conversion without the seek correction.
-      if (start) measure(buildFfmpegArgs([source], start).filter((a) => a !== '-noaccurate_seek'), `uncorrected-${start}.mp4`);
       const { video, audio } = measure(buildFfmpegArgs([source], start), `start-${start}.mp4`);
       // Both run to the end of the source, so equal lengths mean they began at the same moment.
       expect(Math.abs(video.seconds - audio.seconds)).toBeLessThan(0.25);
