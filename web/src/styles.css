@@ -65,6 +65,14 @@ main { padding: 8px 24px 60px; max-width: 1900px; margin: 0 auto; }
 .modebar .seg { margin-left: auto; display: flex; gap: 6px; }
 .video { width: 100%; aspect-ratio: 16/9; max-height: calc(100vh - 160px); background: #000; }
 .video iframe { width: 100%; height: 100%; border: 0; }
+.video-stage { position: relative; display: flex; flex-direction: column; overflow: hidden; }
+.video-stage canvas { width: 100%; height: 100%; flex: 1 1 auto; min-height: 0; object-fit: contain; display: block; cursor: pointer; }
+.canvas-overlay { position: absolute; inset: 0 0 64px 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; background: rgba(0,0,0,.45); pointer-events: none; }
+.canvas-overlay > * { pointer-events: auto; }
+.canvas-controls { display: flex; align-items: center; gap: 8px; padding: 8px 12px; background: rgba(14,15,18,.9); border-top: 1px solid #22252c; flex-wrap: wrap; }
+.canvas-controls .btn { min-height: 44px; padding: 8px 14px; font-size: 17px; }
+.canvas-controls .scrubber { flex: 1 1 160px; accent-color: var(--accent); height: 28px; cursor: pointer; }
+.canvas-controls .time-label { font-variant-numeric: tabular-nums; white-space: nowrap; padding: 0 6px; }
 .video-info { padding: 12px 20px; }
 .audio-view { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 24px; text-align: center; }
 .audio-view .cover { width: min(320px, 60vw); aspect-ratio: 1; object-fit: cover; border-radius: 18px; }

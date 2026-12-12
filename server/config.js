@@ -11,7 +11,9 @@ export function loadConfig(env = process.env) {
     // Secure cookies need HTTPS. Cloudflare Tunnel gives HTTPS; set COOKIE_SECURE=false only for local http testing.
     cookieSecure: env.COOKIE_SECURE !== 'false',
     ytDlpPath: env.YTDLP_PATH || 'yt-dlp',
+    ffmpegPath: env.FFMPEG_PATH || 'ffmpeg',
     audioEnabled: env.AUDIO_MODE !== 'false',
+    videoStreamEnabled: env.VIDEO_STREAM !== 'false',
     feedCacheMinutes: Number(env.FEED_CACHE_MINUTES || 20),
     dailyQuota: Number(env.YT_DAILY_QUOTA || 10000),
   };

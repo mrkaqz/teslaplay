@@ -1,0 +1,128 @@
+import { useEffect, useRef, useState } from 'preact/hooks';
+import { createCanvasPlayer } from './canvasEngine.js';
+
+const mmss = (t) => {
+  const s = Math.max(0, Math.floor(t || 0));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const r = s % 60;
+  return h > 0
+    ? `${h}:${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`
+    : `${m}:${String(r).padStart(2, '0')}`;
+};
+
+export function CanvasVideoView({ id, duration = 0, start, posRef, onEnded, onFallback }) {
+  const stageRef = useRef(null);
+  const canvasRef = useRef(null);
+  const engineRef = useRef(null);
+
+  const [status, setStatus] = useState('loading');
+  const [time, setTime] = useState(start || 0);
+  const [scrub, setScrub] = useState(null);
+  const [errMsg, setErrMsg] = useState(null);
+  const [isFs, setIsFs] = useState(false);
+
+  useEffect(() => {
+    const onFs = () => setIsFs(document.fullscreenElement === stageRef.current);
+    document.addEventListener('fullscreenchange', onFs);
+    return () => document.removeEventListener('fullscreenchange', onFs);
+  }, []);
+
+  useEffect(() => {
+    setErrMsg(null);
+    setStatus('loading');
+    const engine = createCanvasPlayer({
+      videoId: id,
+      canvas: canvasRef.current,
+      startAt: start || 0,
+      onTime: (t) => {
+        posRef.current = t;
+        setTime(t);
+      },
+      onState: (s) => setStatus(s),
+      onEnded: () => onEnded?.(),
+      onError: (e) => {
+        setStatus('error');
+        setErrMsg(e?.message || 'เล่นวิดีโอผ่าน Canvas ไม่ได้');
+      },
+    });
+    engineRef.current = engine;
+    return () => {
+      const t = engine.currentTime();
+      if (typeof t === 'number' && t > 0) posRef.current = t;
+      engine.destroy();
+      engineRef.current = null;
+    };
+  }, [id]);
+
+  const togglePlay = () => {
+    const eng = engineRef.current;
+    if (!eng) return;
+    if (status === 'playing') eng.pause();
+    else eng.play();
+  };
+
+  const seekTo = (sec) => {
+    const target = Math.max(0, duration > 0 ? Math.min(duration, sec) : sec);
+    posRef.current = target;
+    setTime(target);
+    engineRef.current?.seek(target);
+  };
+
+  const toggleFs = () => {
+    if (document.fullscreenElement) document.exitFullscreen?.();
+    else stageRef.current?.requestFullscreen?.();
+  };
+
+  const shownTime = scrub ?? time;
+  const maxDur = duration > 0 ? duration : Math.max(100, Math.ceil(shownTime));
+
+  return (
+    <div class="video video-stage" ref={stageRef}>
+      <canvas ref={canvasRef} onClick={togglePlay} />
+
+      {status === 'loading' && (
+        <div class="canvas-overlay">
+          <div class="spinner" />
+        </div>
+      )}
+
+      {status === 'needTap' && (
+        <div class="canvas-overlay">
+          <button class="btn primary round huge" onClick={() => engineRef.current?.play()}>▶</button>
+        </div>
+      )}
+
+      {status === 'error' && (
+        <div class="canvas-overlay">
+          <div class="error">{errMsg}</div>
+          {onFallback && <button class="btn primary" onClick={onFallback}>ใช้ตัวเล่น YouTube แทน</button>}
+        </div>
+      )}
+
+      <div class="canvas-controls">
+        <button class="btn" onClick={togglePlay}>{status === 'playing' ? '❚❚' : '▶'}</button>
+        <button class="btn" onClick={() => seekTo(shownTime - 15)}>−15</button>
+        <button class="btn" onClick={() => seekTo(shownTime + 30)}>+30</button>
+        <input
+          class="scrubber"
+          type="range"
+          min={0}
+          max={maxDur}
+          step={1}
+          value={Math.min(maxDur, Math.floor(shownTime))}
+          onInput={(e) => setScrub(Number(e.currentTarget.value))}
+          onChange={(e) => {
+            const v = Number(e.currentTarget.value);
+            setScrub(null);
+            seekTo(v);
+          }}
+        />
+        <span class="small muted time-label">
+          {mmss(shownTime)}{duration > 0 ? ` / ${mmss(duration)}` : ''}
+        </span>
+        <button class="btn" onClick={toggleFs}>{isFs ? '✕' : '⛶'}</button>
+      </div>
+    </div>
+  );
+}

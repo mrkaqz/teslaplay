@@ -8,9 +8,10 @@ import { createAuth } from './auth.js';
 import { createGoogle, GoogleError } from './google.js';
 import { createYouTube, ID_RE, CHANNEL_RE, LIST_RE } from './youtube.js';
 import { createAudio, ytDlpResolver } from './audio.js';
+import { createVideoStream, ytDlpVideoResolver } from './stream.js';
 
-// deps lets tests swap in fakes: { store, fetch, audioResolve, now, staticDir }
-export async function buildApp({ cfg, store, fetch = globalThis.fetch, audioResolve, now, staticDir, logger = true }) {
+// deps lets tests swap in fakes: { store, fetch, audioResolve, videoResolve, spawnFfmpeg, now, staticDir }
+export async function buildApp({ cfg, store, fetch = globalThis.fetch, audioResolve, videoResolve, spawnFfmpeg, now, staticDir, logger = true }) {
   const app = Fastify({ logger, trustProxy: true });
   const auth = createAuth({ store, cfg, now });
   const google = createGoogle({ cfg, store, fetch, now });
@@ -18,6 +19,12 @@ export async function buildApp({ cfg, store, fetch = globalThis.fetch, audioReso
   const audio = createAudio({
     resolve: audioResolve || ytDlpResolver({ ytDlpPath: cfg.ytDlpPath }),
     fetch,
+    now,
+  });
+  const stream = createVideoStream({
+    resolve: videoResolve || ytDlpVideoResolver({ ytDlpPath: cfg.ytDlpPath }),
+    spawn: spawnFfmpeg,
+    ffmpegPath: cfg.ffmpegPath,
     now,
   });
 
@@ -60,6 +67,7 @@ export async function buildApp({ cfg, store, fetch = globalThis.fetch, audioReso
     google: { configured: google.configured(), connected: google.connected() },
     quota: yt.quota(),
     audioEnabled: cfg.audioEnabled,
+    videoStreamEnabled: cfg.videoStreamEnabled,
   }));
 
   // ---- Google sign-in ----
@@ -95,6 +103,11 @@ export async function buildApp({ cfg, store, fetch = globalThis.fetch, audioReso
   app.get('/api/audio/:id', async (req, reply) => {
     if (!cfg.audioEnabled) return reply.code(404).send({ error: 'audio mode is off' });
     return audio.handle(req, reply);
+  });
+
+  app.get('/api/stream/:id', async (req, reply) => {
+    if (cfg.videoStreamEnabled === false) return reply.code(404).send({ error: 'video stream is off' });
+    return stream.handle(req, reply);
   });
 
   // ---- web app ----

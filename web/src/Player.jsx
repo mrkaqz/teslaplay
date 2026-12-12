@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { api, getQueue } from './api.js';
 import { go } from './router.js';
-import { watchDriving } from './driveMode.js';
+import { CanvasVideoView } from './CanvasVideoView.jsx';
+import { supportsWebCodecs } from './canvasEngine.js';
 
 let ytReady;
 function loadYouTubeApi() {
@@ -16,7 +17,7 @@ function loadYouTubeApi() {
   return ytReady;
 }
 
-function VideoView({ id, start, posRef, onEnded }) {
+function IFrameVideoView({ id, start, posRef, onEnded }) {
   const host = useRef(null);
   useEffect(() => {
     let player;
@@ -117,13 +118,11 @@ function AudioView({ video, start, posRef, onEnded, onNext }) {
 export function Player({ id, me }) {
   const [video, setVideo] = useState(() => getQueue().find((v) => v.id === id) || { id, title: '' });
   const [mode, setMode] = useState('video');
-  const modeRef = useRef('video');
-  const [gps, setGps] = useState('starting');
+  const [useFallback, setUseFallback] = useState(false);
   const posRef = useRef(0);
-  const ctl = useRef(null);
   const [start, setStart] = useState(0);
 
-  useEffect(() => { posRef.current = 0; setStart(0); }, [id]);
+  useEffect(() => { posRef.current = 0; setStart(0); setUseFallback(false); }, [id]);
 
   useEffect(() => {
     let alive = true;
@@ -131,44 +130,36 @@ export function Player({ id, me }) {
     return () => { alive = false; };
   }, [id]);
 
-  useEffect(() => {
-    const w = watchDriving((m, g) => {
-      setGps(g);
-      if (m !== modeRef.current) {
-        // Carry on from the same point in the other mode.
-        setStart(posRef.current);
-        modeRef.current = m;
-        setMode(m);
-      }
-    });
-    ctl.current = w;
-    return () => w.stop();
-  }, []);
-
   const next = () => {
     const q = getQueue();
     const i = q.findIndex((v) => v.id === id);
     if (i >= 0 && q[i + 1]) go(`/watch/${q[i + 1].id}`);
   };
-  const manual = (m) => ctl.current?.setManual(m);
 
-  const gpsText = { ok: 'GPS: ตรวจความเร็วอยู่', denied: 'GPS: ไม่ได้รับอนุญาต (สลับเองได้)', unavailable: 'GPS: ไม่มี', starting: 'GPS: กำลังเริ่ม…' }[gps];
+  const switchMode = (m) => {
+    if (m === mode) return;
+    setStart(posRef.current);
+    setMode(m);
+  };
+
+  const useCanvas = !video?.live && !useFallback && me?.videoStreamEnabled !== false && supportsWebCodecs();
 
   return (
     <div class="player">
       <div class="modebar">
         <button class="btn" onClick={() => history.back()}>← กลับ</button>
-        <span class="muted small">{gpsText}</span>
         <div class="seg">
-          <button class={`btn ${mode === 'video' ? 'primary' : ''}`} onClick={() => manual('video')}>📺 วิดีโอ</button>
-          <button class={`btn ${mode === 'audio' ? 'primary' : ''}`} onClick={() => manual('audio')}>🎧 เสียงอย่างเดียว</button>
+          <button class={`btn ${mode === 'video' ? 'primary' : ''}`} onClick={() => switchMode('video')}>📺 วิดีโอ</button>
+          {me.audioEnabled && (
+            <button class={`btn ${mode === 'audio' ? 'primary' : ''}`} onClick={() => switchMode('audio')}>🎧 เสียงอย่างเดียว</button>
+          )}
         </div>
       </div>
       {mode === 'video'
-        ? <VideoView key={`v-${id}`} id={id} start={start} posRef={posRef} onEnded={next} />
-        : me.audioEnabled
-          ? <AudioView key={`a-${id}`} video={video} start={start} posRef={posRef} onEnded={next} onNext={next} />
-          : <div class="audio-view"><p>รถกำลังวิ่ง หยุดวิดีโอไว้ก่อน จะกลับมาเล่นต่อเมื่อรถจอด</p></div>}
+        ? (useCanvas
+          ? <CanvasVideoView key={`c-${id}`} id={id} duration={video.duration} start={start} posRef={posRef} onEnded={next} onFallback={() => { setStart(posRef.current); setUseFallback(true); }} />
+          : <IFrameVideoView key={`v-${id}`} id={id} start={start} posRef={posRef} onEnded={next} />)
+        : <AudioView key={`a-${id}`} video={video} start={start} posRef={posRef} onEnded={next} onNext={next} />}
       {mode === 'video' && <div class="video-info"><div class="audio-title">{video.title}</div><div class="muted">{video.channelTitle}</div></div>}
     </div>
   );
