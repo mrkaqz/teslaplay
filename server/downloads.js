@@ -8,15 +8,23 @@ const PROGRESS = 'download:TP|%(info.vcodec)s|%(progress.downloaded_bytes)s|%(pr
 const MAX_RUNNING = 2;
 const mb = (bytes) => (bytes / 1e6).toFixed(1);
 
+// format(height) gives yt-dlp's format for a picture height; quality() is the height chosen now.
+// A 720p file keeps the name it had before there was a choice; others carry their height.
 export function createDownloads({
-  dir, format, audioFormat = 'bestaudio', ytDlpPath = 'yt-dlp', maxBytes = 5 * 1024 ** 3, spawn = nodeSpawn, log = () => {}, now = () => Date.now(),
+  dir, format, quality = () => 720, audioFormat = 'bestaudio', ytDlpPath = 'yt-dlp', maxBytes = 5 * 1024 ** 3, spawn = nodeSpawn, log = () => {}, now = () => Date.now(),
   label = (id) => id,
 }) {
   const jobs = new Map(); // key -> { state, stage, percent, bytes, error, proc }
   let prepared = false;
 
-  const keyFor = (id, kind) => (kind === 'audio' ? `${id}.audio` : id);
-  const fileFor = (id, kind) => join(dir, kind === 'audio' ? `${id}.audio` : `${id}.media`);
+  const suffix = (kind) => {
+    if (kind === 'audio') return 'audio';
+    const height = quality();
+    return height === 720 ? 'media' : `${height}p.media`;
+  };
+  const keyFor = (id, kind) => `${id}.${suffix(kind)}`;
+  const fileFor = (id, kind) => join(dir, `${id}.${suffix(kind)}`);
+  const formatFor = (kind) => (kind === 'audio' ? audioFormat : typeof format === 'function' ? format(quality()) : format);
   const partFor = (key) => join(dir, `.part-${key}`);
 
   // Returns the finished file for a video (kind 'video' or 'audio'), or null.
@@ -46,7 +54,7 @@ export function createDownloads({
       total += f.size;
       if (i > 0 && total > maxBytes) {
         rmSync(f.path, { force: true });
-        const [, id, ext] = /([^\\/]+)\.(media|audio)$/.exec(f.path);
+        const [, id, ext] = /([^\\/.]+)(?:\.\d+p)?\.(media|audio)$/.exec(f.path);
         log(`cache full: removed ${ext === 'audio' ? 'audio' : 'video'} of ${label(id)} (${mb(f.size)} MB)`);
       }
     });
@@ -88,15 +96,17 @@ export function createDownloads({
     for (const [otherKey, j] of running.slice(0, Math.max(0, running.length - MAX_RUNNING + 1))) cancel(otherKey, j);
 
     const part = partFor(key);
+    const finalPath = fileFor(id, kind); // the quality may change in Settings while this runs
     rmSync(part, { recursive: true, force: true });
     mkdirSync(part, { recursive: true });
-    const job = { id, kind, state: 'downloading', stage: kind, percent: 0, bytes: 0, error: null, proc: null };
+    const fileKind = kind === 'video' && quality() !== 720 ? `${quality()}p video` : kind;
+    const job = { id, kind: fileKind, state: 'downloading', stage: kind, percent: 0, bytes: 0, error: null, proc: null };
     jobs.set(key, job);
     const startedAt = now();
-    log(`download started: ${kind} of ${label(id)}`);
+    log(`download started: ${fileKind} of ${label(id)}`);
 
     const proc = spawn(ytDlpPath, [
-      '-f', kind === 'audio' ? audioFormat : format, '--merge-output-format', 'mkv', '--no-playlist', '--no-mtime', '--js-runtimes', 'node',
+      '-f', formatFor(kind), '--merge-output-format', 'mkv', '--no-playlist', '--no-mtime', '--js-runtimes', 'node',
       '--newline', '--progress-template', PROGRESS, '-o', join(part, 'video.%(ext)s'),
       `https://www.youtube.com/watch?v=${id}`,
     ], { stdio: ['ignore', 'pipe', 'pipe'] });
@@ -137,7 +147,7 @@ export function createDownloads({
       job.state = 'error';
       job.error = message;
       rmSync(part, { recursive: true, force: true });
-      log(`download failed: ${kind} of ${label(id)}: ${message}`);
+      log(`download failed: ${fileKind} of ${label(id)}: ${message}`);
     };
     proc.on('error', (err) => fail(err.message));
     proc.on('close', (code) => {
@@ -151,11 +161,11 @@ export function createDownloads({
         if (files.length > 1) return fail('video and audio were not merged');
         const [biggest] = files;
         if (!biggest?.size) return fail('yt-dlp produced no file');
-        renameSync(biggest.path, fileFor(id, kind));
-        file(id, kind);
+        renameSync(biggest.path, finalPath);
+        utimesSync(finalPath, new Date(now()), new Date(now()));
         rmSync(part, { recursive: true, force: true });
         jobs.delete(key);
-        log(`download finished: ${kind} of ${label(id)}, ${mb(biggest.size)} MB in ${((now() - startedAt) / 1000).toFixed(0)}s`);
+        log(`download finished: ${fileKind} of ${label(id)}, ${mb(biggest.size)} MB in ${((now() - startedAt) / 1000).toFixed(0)}s`);
         prune();
       } catch (e) {
         fail(e.message);

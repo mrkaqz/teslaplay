@@ -76,6 +76,9 @@ export function Setup({ locked, onDone }) {
   );
 }
 
+// About how much one hour of video takes at each height.
+const QUALITIES = [[720, 'ชัดสุด ~1 GB/ชม.'], [480, '~0.5 GB/ชม.'], [360, 'ประหยัดเน็ต ~0.3 GB/ชม.']];
+
 function SettingsForm({ onChange }) {
   const [s, setS] = useState(null);
   const [f, setF] = useState({});
@@ -104,6 +107,19 @@ function SettingsForm({ onChange }) {
     <>
       {toggle('audioEnabled', 'โหมดเสียงอย่างเดียว')}
       {toggle('videoStreamEnabled', 'ตัวเล่นแบบ canvas (yt-dlp)')}
+      {s.videoStreamEnabled && (
+        <>
+          <h2>ความละเอียดวิดีโอ</h2>
+          <div class="choice">
+            {QUALITIES.map(([height, label]) => (
+              <button type="button" key={height} class={`btn ${s.videoQuality === height ? 'primary' : ''}`} onClick={() => save({ videoQuality: height })}>
+                {height}p<span class="small">{label}</span>
+              </button>
+            ))}
+          </div>
+          <p class="muted small">ใช้กับตัวเล่นแบบ canvas ทุกคนขับ ถ้าเน็ตในรถหรือที่บ้านช้า ให้เลือกต่ำลง คลิปจะโหลดเร็วขึ้นและกระตุกน้อยลง (มีผลกับคลิปที่เปิดครั้งถัดไป) ไลฟ์ที่เล่นผ่าน YouTube ปรับความละเอียดเอง</p>
+        </>
+      )}
 
       <h2>Google OAuth client</h2>
       {s.locked.googleClientId && s.locked.googleClientSecret ? <p class="muted">กำหนดใน .env</p> : (

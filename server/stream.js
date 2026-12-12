@@ -5,13 +5,18 @@ import { PassThrough } from 'node:stream';
 import { ID_RE } from './youtube.js';
 import { createYtDlpResolver } from './ytdlp.js';
 
-export const VIDEO_FORMAT =
-  'bestvideo[height<=720][vcodec^=avc1]+bestaudio[acodec=opus]/' +
-  'bestvideo[height<=720][vcodec^=avc1]+bestaudio/' +
-  'best[height<=720][ext=mp4]/best[height<=720]';
+// Picture heights a driver can choose in Settings; lower ones suit a slow connection.
+export const VIDEO_QUALITIES = [720, 480, 360];
+export const DEFAULT_QUALITY = 720;
+export const videoFormat = (height = DEFAULT_QUALITY) => (
+  `bestvideo[height<=${height}][vcodec^=avc1]+bestaudio[acodec=opus]/` +
+  `bestvideo[height<=${height}][vcodec^=avc1]+bestaudio/` +
+  `best[height<=${height}][ext=mp4]/best[height<=${height}]`);
+export const VIDEO_FORMAT = videoFormat();
 
-export function ytDlpVideoResolver(opts) {
-  return createYtDlpResolver({ ...opts, format: VIDEO_FORMAT });
+// quality() gives the height chosen in Settings at the time of each request.
+export function ytDlpVideoResolver({ quality = () => DEFAULT_QUALITY, ...opts }) {
+  return (id) => createYtDlpResolver({ ...opts, format: videoFormat(quality()) })(id);
 }
 
 export function buildFfmpegArgs(urls, startSec) {
@@ -51,22 +56,24 @@ export function findKeyframe(file, sec, ffmpegPath = 'ffmpeg') {
   });
 }
 
-export function createVideoStream({ resolve, spawn = nodeSpawn, ffmpegPath = 'ffmpeg', now = () => Date.now(), log = () => {}, localFile = () => null, label = (id) => id, keyframe = findKeyframe }) {
+// variant() tells cached stream URLs of one quality from another.
+export function createVideoStream({ resolve, variant = () => '', spawn = nodeSpawn, ffmpegPath = 'ffmpeg', now = () => Date.now(), log = () => {}, localFile = () => null, label = (id) => id, keyframe = findKeyframe }) {
   const cache = new Map(); // id -> { urls, exp }
   const inflight = new Map();
 
   async function urlsFor(id, fresh = false) {
-    const hit = cache.get(id);
+    const key = `${id}|${variant()}`;
+    const hit = cache.get(key);
     if (!fresh && hit && hit.exp > now()) return hit.urls;
-    if (inflight.has(id)) return inflight.get(id);
+    if (inflight.has(key)) return inflight.get(key);
     const p = resolve(id).then((urls) => {
       const exps = urls.map((u) => Number(new URL(u).searchParams.get('expire'))).filter((n) => n > 0);
       const exp = exps.length ? Math.min(...exps) * 1000 - 5 * 60_000 : now() + 60 * 60_000;
-      cache.set(id, { urls, exp });
+      cache.set(key, { urls, exp });
       if (cache.size > 200) cache.delete(cache.keys().next().value);
       return urls;
-    }).finally(() => inflight.delete(id));
-    inflight.set(id, p);
+    }).finally(() => inflight.delete(key));
+    inflight.set(key, p);
     return p;
   }
 

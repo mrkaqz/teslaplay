@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.3.0
+
+- New setting **Settings → Video quality**: 720p, 480p or 360p, for when the car's or the home connection is slow. It applies to every driver from the next video opened.
+
 ## 1.2.0
 
 - Home page: **Recommended for you** puts the channels each driver watches or likes first, with Shorts in their own section. YouTube's own recommendations aren't available from its API, so the ranking is made by the app from the channels you follow.

@@ -31,6 +31,7 @@ export function loadConfig(env = process.env) {
     audioEnabled: env.AUDIO_MODE !== 'false',
     videoStreamEnabled: env.VIDEO_STREAM !== 'false',
     fromEnv: { audio: !!env.AUDIO_MODE, video: !!env.VIDEO_STREAM },
+    videoQuality: 720, // changed on the Settings page
     videoCacheMb: Number(env.VIDEO_CACHE_MB || options.video_cache_mb || 5000),
     resetPassword: options.reset_password === true,
     feedCacheMinutes: Number(env.FEED_CACHE_MINUTES || 20),

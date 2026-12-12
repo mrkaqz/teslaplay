@@ -12,7 +12,7 @@ import { createProfiles, newProfileId, tokenKey, AUTOPLAY_DEFAULTS, PROFILE_ID_R
 import { createYouTube, ID_RE, CHANNEL_RE, LIST_RE } from './youtube.js';
 import { createAudio, ytDlpResolver, AUDIO_FORMAT } from './audio.js';
 import { sendMedia } from './sendmedia.js';
-import { createVideoStream, ytDlpVideoResolver, VIDEO_FORMAT } from './stream.js';
+import { createVideoStream, ytDlpVideoResolver, videoFormat, VIDEO_QUALITIES } from './stream.js';
 import { createDownloads } from './downloads.js';
 import { createDebugLog } from './debuglog.js';
 import { createHistory, WATCH_WEIGHT } from './history.js';
@@ -60,9 +60,12 @@ export async function buildApp({ cfg, store, fetch = globalThis.fetch, audioReso
     log,
     label,
   });
+  // The highest picture chosen in Settings, for every driver.
+  const quality = () => (VIDEO_QUALITIES.includes(cfg.videoQuality) ? cfg.videoQuality : 720);
   const downloads = createDownloads({
     dir: join(cfg.dataDir || './data', 'videos'),
-    format: VIDEO_FORMAT,
+    format: videoFormat,
+    quality,
     audioFormat: AUDIO_FORMAT,
     ytDlpPath: cfg.ytDlpPath,
     maxBytes: (cfg.videoCacheMb || 5000) * 1024 * 1024,
@@ -73,7 +76,8 @@ export async function buildApp({ cfg, store, fetch = globalThis.fetch, audioReso
   });
   const stream = createVideoStream({
     localFile: downloads.file,
-    resolve: videoResolve || ytDlpVideoResolver({ ytDlpPath: cfg.ytDlpPath, log }),
+    resolve: videoResolve || ytDlpVideoResolver({ ytDlpPath: cfg.ytDlpPath, log, quality }),
+    variant: quality,
     spawn: spawnFfmpeg,
     ffmpegPath: cfg.ffmpegPath,
     now,
@@ -241,7 +245,7 @@ export async function buildApp({ cfg, store, fetch = globalThis.fetch, audioReso
   app.get('/api/debug', async () => ({
     text: [
       `TeslaPlay ${process.env.APP_VERSION || 'dev'}, node ${process.version}, ${process.platform} ${process.arch}`,
-      `canvas video ${cfg.videoStreamEnabled ? 'on' : 'off'}, audio mode ${cfg.audioEnabled ? 'on' : 'off'}, ${profiles.list().length} driver(s), ${profiles.list().filter((p) => google.for(p.id).connected()).length} signed in`,
+      `canvas video ${cfg.videoStreamEnabled ? `on, up to ${quality()}p` : 'off'}, audio mode ${cfg.audioEnabled ? 'on' : 'off'}, ${profiles.list().length} driver(s), ${profiles.list().filter((p) => google.for(p.id).connected()).length} signed in`,
       debug.text(),
     ].join('\n'),
   }));
@@ -254,6 +258,11 @@ export async function buildApp({ cfg, store, fetch = globalThis.fetch, audioReso
     const body = req.body || {};
     const patch = googleFields(body);
     for (const f of ['audioEnabled', 'videoStreamEnabled']) if (typeof body[f] === 'boolean') patch[f] = body[f];
+    if (body.videoQuality !== undefined) {
+      if (!VIDEO_QUALITIES.includes(body.videoQuality)) return reply.code(400).send({ error: 'bad video quality' });
+      patch.videoQuality = body.videoQuality;
+      log(`video quality: up to ${body.videoQuality}p`);
+    }
     if (body.newPassword) {
       if (settings.locked.password) return reply.code(400).send({ error: 'Password is set by APP_PASSWORD' });
       // 400, not 401: the session is fine, only the typed password is wrong.
