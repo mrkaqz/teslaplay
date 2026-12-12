@@ -15,6 +15,7 @@ import { sendMedia } from './sendmedia.js';
 import { createVideoStream, ytDlpVideoResolver, VIDEO_FORMAT } from './stream.js';
 import { createDownloads } from './downloads.js';
 import { createDebugLog } from './debuglog.js';
+import { createHistory, WATCH_WEIGHT } from './history.js';
 
 // deps lets tests swap in fakes: { store, fetch, audioResolve, videoResolve, spawnFfmpeg, now, staticDir }
 export async function buildApp({ cfg, store, fetch = globalThis.fetch, audioResolve, videoResolve, spawnFfmpeg, spawnYtDlp, now, staticDir, logger = true, debug = createDebugLog() }) {
@@ -22,22 +23,25 @@ export async function buildApp({ cfg, store, fetch = globalThis.fetch, audioReso
   // No line per request: the app polls every second and it would bury what matters.
   const app = Fastify({ logger: logger && { level: 'warn' }, trustProxy: true });
 
-  // Titles seen in YouTube lists, so the log can say what is downloading or playing.
-  const titles = new Map();
-  const remember = (id, title) => {
+  // Videos seen in YouTube lists: the title lets the log say what is downloading or playing,
+  // the channel lets watch history count toward that channel.
+  const titles = new Map(); // id -> { title, channelId }
+  const remember = (id, title, channelId) => {
     if (!title) return;
     titles.delete(id);
-    titles.set(id, title);
+    titles.set(id, { title, channelId });
     if (titles.size > 2000) titles.delete(titles.keys().next().value);
   };
+  const channelOf = (id) => titles.get(id)?.channelId || store.cacheGet(`v:${id}`)?.channelId || '';
   const label = (id) => {
-    const title = titles.get(id) || store.cacheGet(`v:${id}`)?.title;
+    const title = titles.get(id)?.title || store.cacheGet(`v:${id}`)?.title;
     return title ? `"${title.slice(0, 80)}" (${id})` : id;
   };
   const settings = createSettings({ cfg, store });
   const auth = createAuth({ store, cfg, settings, now });
   const google = createGoogle({ cfg, store, fetch, now });
   const profiles = createProfiles({ store });
+  const history = createHistory({ store, now });
   const adding = new Set(); // ids of drivers who are signing in and have no profile yet
 
   // Which driver this device picked; the first one until it picks.
@@ -46,7 +50,9 @@ export async function buildApp({ cfg, store, fetch = globalThis.fetch, audioReso
   const selectProfile = (req, reply, id) => reply.setCookie(PROFILE_COOKIE, id, {
     path: '/', httpOnly: true, sameSite: 'lax', maxAge: 365 * 86400, secure: cfg.cookieSecure ?? req.protocol === 'https',
   });
-  const ytFor = (id) => createYouTube({ cfg, store, google: google.for(id), fetch, scope: id || '', onVideo: remember });
+  const ytFor = (id) => createYouTube({
+    cfg, store, google: google.for(id), fetch, now, scope: id || '', onVideo: remember, watched: () => history.scores(id),
+  });
   const audio = createAudio({
     resolve: audioResolve || ytDlpResolver({ ytDlpPath: cfg.ytDlpPath, log }),
     fetch,
@@ -195,6 +201,7 @@ export async function buildApp({ cfg, store, fetch = globalThis.fetch, audioReso
   }));
   app.delete('/api/profiles/:id', driver(async (p) => {
     await google.for(p.id).signOut();
+    history.forget(p.id);
     profiles.remove(p.id);
     log(`driver removed: ${p.name}`);
     return { ok: true };
@@ -210,7 +217,8 @@ export async function buildApp({ cfg, store, fetch = globalThis.fetch, audioReso
   app.post('/api/playback', { config: { rateLimit: { max: 120, timeWindow: '1 minute' } } }, async (req, reply) => {
     const { id, event, mode, position, duration, reason } = req.body || {};
     if (!ID_RE.test(id || '') || !Object.hasOwn(PLAYERS, mode)) return reply.code(400).send({ error: 'bad playback report' });
-    const who = profiles.get(currentId(req))?.name || 'someone';
+    const profileId = currentId(req);
+    const who = profiles.get(profileId)?.name || 'someone';
     const at = `${clock(position)}${Number(duration) > 0 ? ` of ${clock(duration)}` : ''}`;
     const why = typeof reason === 'string' && reason ? ` (${reason.slice(0, 100)})` : '';
     const line = {
@@ -222,6 +230,7 @@ export async function buildApp({ cfg, store, fetch = globalThis.fetch, audioReso
     };
     if (!Object.hasOwn(line, event)) return reply.code(400).send({ error: 'bad playback report' });
     log(`${who}: ${line[event]}`);
+    if (Object.hasOwn(WATCH_WEIGHT, event)) history.record(profileId, channelOf(id), WATCH_WEIGHT[event]);
     return { ok: true };
   });
   app.post('/api/client-log', { config: { rateLimit: { max: 60, timeWindow: '1 minute' } } }, async (req) => {

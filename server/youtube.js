@@ -33,10 +33,39 @@ export function parseRss(xml) {
       channelTitle: decodeXml(pick(/<name>([^<]*)<\/name>/)),
       thumb: `https://i.ytimg.com/vi/${id}/hqdefault.jpg`,
       published: pick(/<published>([^<]+)<\/published>/),
+      // The feed links a Short to /shorts/<id> and anything else to /watch?v=<id>.
+      short: /^https:\/\/www\.youtube\.com\/shorts\//.test(pick(/<link rel="alternate" href="([^"]+)"/)),
     });
   }
   return out;
 }
+
+// Orders the home page: new videos first, lifted for channels this driver watches or likes,
+// with each further video from one channel counting for less so no channel fills the page.
+// watched/liked: channelId -> score. Exported for tests.
+export function rankVideos(videos, { watched = {}, liked = {}, now = Date.now() } = {}) {
+  const DAY_HALF_LIFE = 2; // a video loses half its freshness every 2 days
+  const score = (v) => {
+    const published = Date.parse(v.published);
+    const days = Number.isFinite(published) ? Math.max(0, (now - published) / 86400_000) : 30;
+    const taste = Math.log1p((watched[v.channelId] || 0) + 2 * (liked[v.channelId] || 0));
+    return 0.5 ** (days / DAY_HALF_LIFE) * (1 + taste);
+  };
+  const perChannel = new Map();
+  return videos
+    .map((v) => ({ v, s: score(v) }))
+    .sort((a, b) => b.s - a.s)
+    .map(({ v, s }) => {
+      const n = perChannel.get(v.channelId) || 0;
+      perChannel.set(v.channelId, n + 1);
+      return { v, s: s * 0.6 ** n };
+    })
+    .sort((a, b) => b.s - a.s)
+    .map(({ v }) => v);
+}
+
+// The feed says which videos are Shorts; for videos from the API alone, go by length.
+const isShort = (v) => v.short ?? (v.duration > 0 && v.duration <= 60);
 
 async function pool(items, limit, fn) {
   const results = new Array(items.length);
@@ -49,7 +78,8 @@ async function pool(items, limit, fn) {
 }
 
 // "scope" is the profile id: what belongs to one account is cached apart from the others.
-export function createYouTube({ cfg, store, google, fetch = globalThis.fetch, scope = '', onVideo }) {
+// watched() gives this driver's viewing score per channel, used to order the home page.
+export function createYouTube({ cfg, store, google, fetch = globalThis.fetch, now = () => Date.now(), scope = '', onVideo, watched = () => ({}) }) {
   const feedTtl = cfg.feedCacheMinutes * MIN;
   const mine = (key) => `u:${scope}:${key}`;
 
@@ -78,7 +108,7 @@ export function createYouTube({ cfg, store, google, fetch = globalThis.fetch, sc
     return value;
   }
 
-  const fromVideo = (v) => (onVideo?.(v.id, v.snippet?.title), {
+  const fromVideo = (v) => (onVideo?.(v.id, v.snippet?.title, v.snippet?.channelId), {
     id: v.id,
     title: v.snippet?.title || '',
     channelId: v.snippet?.channelId || '',
@@ -123,7 +153,11 @@ export function createYouTube({ cfg, store, google, fetch = globalThis.fetch, sc
     // RSS costs no quota. If it fails, use the uploads playlist (1 unit).
     try {
       const res = await fetch(RSS + channelId);
-      if (res.ok) return parseRss(await res.text()).slice(0, 8);
+      if (res.ok) {
+        // Up to 8 videos and 4 Shorts, so a channel that posts many Shorts still shows its videos.
+        const items = parseRss(await res.text());
+        return [...items.filter((v) => !v.short).slice(0, 8), ...items.filter((v) => v.short).slice(0, 4)];
+      }
     } catch { /* fall through */ }
     const r = await uploadsViaApi(channelId);
     return r.items.slice(0, 8).map(fromPlaylistItem);
@@ -159,16 +193,29 @@ export function createYouTube({ cfg, store, google, fetch = globalThis.fetch, sc
       return out;
     }),
 
+    // How many of this driver's last 50 liked videos come from each channel (1 unit, kept 6 hours).
+    likedChannels: () => cached(mine('likedChannels'), 6 * 60 * MIN, async () => {
+      const r = await call('videos', { part: 'snippet', myRating: 'like', maxResults: 50 });
+      const counts = {};
+      for (const v of r.items || []) if (v.snippet?.channelId) counts[v.snippet.channelId] = (counts[v.snippet.channelId] || 0) + 1;
+      return counts;
+    }),
+
     home: () => cached(mine('home'), feedTtl, async () => {
       const subs = await api.subscriptions();
       const lists = await pool(subs, 8, (s) => channelRecent(s.channelId).catch(() => []));
-      const recent = lists.flat()
-        .sort((a, b) => (b.published || '').localeCompare(a.published || ''))
-        .slice(0, 100);
-      const videos = await enrich(recent);
+      const liked = await api.likedChannels().catch(() => ({}));
+      const ranked = rankVideos(lists.flat(), { watched: watched(), liked, now: now() });
+      // Only these are looked up in the API: 2 units for the videos, 1 for the Shorts.
+      const picked = [...ranked.filter((v) => !v.short).slice(0, 100), ...ranked.filter((v) => v.short).slice(0, 50)];
+      const videos = await enrich(picked);
+      const order = new Map(ranked.map((v, i) => [v.id, i]));
+      videos.sort((a, b) => order.get(a.id) - order.get(b.id));
+      const shown = videos.filter((v) => !v.upcoming);
       return {
-        live: videos.filter((v) => v.live),
-        videos: videos.filter((v) => !v.live && !v.upcoming),
+        live: shown.filter((v) => v.live),
+        videos: shown.filter((v) => !v.live && !isShort(v)),
+        shorts: shown.filter((v) => !v.live && isShort(v)),
       };
     }),
 

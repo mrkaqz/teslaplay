@@ -129,11 +129,12 @@ describe('downloads', () => {
     expect((await app.inject({ method: 'POST', url: `/api/download/${VID}`, headers: { cookie } })).json().state).toBe('downloading');
     yt.procs[0].finish();
     expect((await app.inject({ url: `/api/download/${VID}`, headers: { cookie } })).json().state).toBe('ready');
-    const res = await app.inject({ url: `/api/stream/${VID}?start=5`, headers: { cookie } });
+    // No start time: seeking would run the real ffprobe, which ffmpeg.test.js covers.
+    const res = await app.inject({ url: `/api/stream/${VID}`, headers: { cookie } });
     expect(res.statusCode).toBe(200);
     expect(spawns[0].join(' ')).toContain(`${VID}.media`);
     await app.close();
-  }, 20_000); // starts the whole app, which can pass 5s when every test file runs at once
+  });
 
   it('the browser waits until the file is ready', async () => {
     const replies = [{ state: 'downloading' }, new Error('offline'), { state: 'none' }, { state: 'merging' }, { state: 'ready' }];

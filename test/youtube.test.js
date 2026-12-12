@@ -47,7 +47,7 @@ describe('youtube api', () => {
     expect(home.live.map((v) => v.id)).toEqual(['BBBBBBBBBBB']);
     expect(home.videos.map((v) => v.id)).toEqual(['AAAAAAAAAAA']);
     expect(home.videos[0].duration).toBe(65);
-    expect(s.quotaUsed()).toBe(2); // subscriptions + videos
+    expect(s.quotaUsed()).toBe(3); // subscriptions + liked videos + videos
     const n = fetch.calls.length;
     await yt.home();
     expect(fetch.calls.length).toBe(n); // cached

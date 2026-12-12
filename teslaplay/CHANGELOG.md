@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.0
+
+- Home page: **Recommended for you** puts the channels each driver watches or likes first, with Shorts in their own section. YouTube's own recommendations aren't available from its API, so the ranking is made by the app from the channels you follow.
+
 ## 1.1.2
 
 - yt-dlp now keeps updating itself at start-up when only audio-only mode is turned off, since the video player uses it too.

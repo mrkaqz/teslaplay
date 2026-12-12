@@ -30,11 +30,11 @@ export function ErrorBox({ error }) {
   );
 }
 
-export function VideoGrid({ videos, emptyText = 'ไม่มีวิดีโอ' }) {
+export function VideoGrid({ videos, emptyText = 'ไม่มีวิดีโอ', shorts = false }) {
   if (!videos?.length) return <div class="center muted">{emptyText}</div>;
   const open = (i) => { setQueue(videos.slice(i)); go(`/watch/${videos[i].id}`); };
   return (
-    <div class="grid">
+    <div class={shorts ? 'grid shorts' : 'grid'}>
       {videos.map((v, i) => (
         <button class="card" key={v.id} onClick={() => open(i)}>
           <div class="thumb">

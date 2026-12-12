@@ -346,7 +346,8 @@ export function Home() {
     <>
       <ErrorBox error={error} />
       {data?.live?.length > 0 && (<><h2>🔴 กำลังไลฟ์</h2><VideoGrid videos={data.live} /></>)}
-      {data && <><h2>ล่าสุดจากช่องที่ติดตาม</h2><VideoGrid videos={data.videos} emptyText="ยังไม่มีวิดีโอใหม่" /></>}
+      {data && <><h2>แนะนำสำหรับคุณ</h2><VideoGrid videos={data.videos} emptyText="ยังไม่มีวิดีโอใหม่" /></>}
+      {data?.shorts?.length > 0 && (<><h2>Shorts</h2><VideoGrid videos={data.shorts} shorts /></>)}
     </>
   );
 }
