@@ -1,0 +1,175 @@
+import { useEffect, useRef, useState } from 'preact/hooks';
+import { api, getQueue } from './api.js';
+import { go } from './router.js';
+import { watchDriving } from './driveMode.js';
+
+let ytReady;
+function loadYouTubeApi() {
+  ytReady ??= new Promise((resolve) => {
+    if (window.YT?.Player) return resolve(window.YT);
+    const prev = window.onYouTubeIframeAPIReady;
+    window.onYouTubeIframeAPIReady = () => { prev?.(); resolve(window.YT); };
+    const s = document.createElement('script');
+    s.src = 'https://www.youtube.com/iframe_api';
+    document.head.appendChild(s);
+  });
+  return ytReady;
+}
+
+function VideoView({ id, start, posRef, onEnded }) {
+  const host = useRef(null);
+  useEffect(() => {
+    let player;
+    let alive = true;
+    let tick;
+    loadYouTubeApi().then((YT) => {
+      if (!alive) return;
+      const el = document.createElement('div');
+      host.current.replaceChildren(el);
+      player = new YT.Player(el, {
+        host: 'https://www.youtube-nocookie.com',
+        videoId: id,
+        width: '100%',
+        height: '100%',
+        playerVars: { autoplay: 1, start: Math.floor(start || 0), playsinline: 1, rel: 0 },
+        events: {
+          onStateChange: (e) => { if (e.data === YT.PlayerState.ENDED) onEnded(); },
+        },
+      });
+      tick = setInterval(() => {
+        const t = player?.getCurrentTime?.();
+        if (typeof t === 'number' && t > 0) posRef.current = t;
+      }, 1000);
+    });
+    return () => {
+      alive = false;
+      clearInterval(tick);
+      const t = player?.getCurrentTime?.();
+      if (typeof t === 'number' && t > 0) posRef.current = t;
+      player?.destroy?.();
+    };
+  }, [id]);
+  return <div class="video" ref={host} />;
+}
+
+function AudioView({ video, start, posRef, onEnded, onNext }) {
+  const el = useRef(null);
+  const [playing, setPlaying] = useState(false);
+  const [needTap, setNeedTap] = useState(false);
+  const [err, setErr] = useState(null);
+  const [time, setTime] = useState(start || 0);
+
+  useEffect(() => {
+    const a = el.current;
+    const onMeta = () => {
+      if (start) a.currentTime = start;
+      a.play().then(() => setNeedTap(false), () => setNeedTap(true));
+    };
+    const onTime = () => { posRef.current = a.currentTime; setTime(a.currentTime); };
+    a.addEventListener('loadedmetadata', onMeta);
+    a.addEventListener('timeupdate', onTime);
+    return () => {
+      a.removeEventListener('loadedmetadata', onMeta);
+      a.removeEventListener('timeupdate', onTime);
+      if (a.currentTime > 0) posRef.current = a.currentTime;
+      a.pause();
+      a.removeAttribute('src');
+      a.load();
+    };
+  }, [video?.id]);
+
+  const toggle = () => {
+    const a = el.current;
+    if (a.paused) a.play().then(() => setNeedTap(false), () => setNeedTap(true)); else a.pause();
+  };
+  const skip = (s) => { el.current.currentTime = Math.max(0, el.current.currentTime + s); };
+  const mmss = (t) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
+
+  if (video?.live) return <div class="audio-view"><p>ไลฟ์สดฟังแบบเสียงอย่างเดียวไม่ได้ กลับมาดูเมื่อรถจอด</p></div>;
+
+  return (
+    <div class="audio-view">
+      <audio
+        ref={el}
+        src={`/api/audio/${video.id}`}
+        preload="auto"
+        onPlay={() => setPlaying(true)}
+        onPause={() => setPlaying(false)}
+        onEnded={onEnded}
+        onError={() => setErr('เล่นเสียงไม่ได้ (yt-dlp อาจต้องอัปเดต)')}
+      />
+      {video.thumb && <img class="cover" src={video.thumb} alt="" referrerpolicy="no-referrer" />}
+      <div class="audio-title">{video.title}</div>
+      <div class="muted">{video.channelTitle}</div>
+      <div class="audio-time">{mmss(time)}</div>
+      <div class="audio-controls">
+        <button class="btn round" onClick={() => skip(-15)}>−15</button>
+        <button class="btn round primary huge" onClick={toggle}>{playing ? '❚❚' : '▶'}</button>
+        <button class="btn round" onClick={() => skip(30)}>+30</button>
+        <button class="btn round" onClick={onNext}>⏭</button>
+      </div>
+      {needTap && <p class="muted">แตะ ▶ เพื่อเริ่มเล่น</p>}
+      {err && <p class="error">{err}</p>}
+    </div>
+  );
+}
+
+export function Player({ id, me }) {
+  const [video, setVideo] = useState(() => getQueue().find((v) => v.id === id) || { id, title: '' });
+  const [mode, setMode] = useState('video');
+  const modeRef = useRef('video');
+  const [gps, setGps] = useState('starting');
+  const posRef = useRef(0);
+  const ctl = useRef(null);
+  const [start, setStart] = useState(0);
+
+  useEffect(() => { posRef.current = 0; setStart(0); }, [id]);
+
+  useEffect(() => {
+    let alive = true;
+    api(`video/${id}`).then((d) => alive && d.video && setVideo(d.video)).catch(() => {});
+    return () => { alive = false; };
+  }, [id]);
+
+  useEffect(() => {
+    const w = watchDriving((m, g) => {
+      setGps(g);
+      if (m !== modeRef.current) {
+        // Carry on from the same point in the other mode.
+        setStart(posRef.current);
+        modeRef.current = m;
+        setMode(m);
+      }
+    });
+    ctl.current = w;
+    return () => w.stop();
+  }, []);
+
+  const next = () => {
+    const q = getQueue();
+    const i = q.findIndex((v) => v.id === id);
+    if (i >= 0 && q[i + 1]) go(`/watch/${q[i + 1].id}`);
+  };
+  const manual = (m) => ctl.current?.setManual(m);
+
+  const gpsText = { ok: 'GPS: ตรวจความเร็วอยู่', denied: 'GPS: ไม่ได้รับอนุญาต (สลับเองได้)', unavailable: 'GPS: ไม่มี', starting: 'GPS: กำลังเริ่ม…' }[gps];
+
+  return (
+    <div class="player">
+      <div class="modebar">
+        <button class="btn" onClick={() => history.back()}>← กลับ</button>
+        <span class="muted small">{gpsText}</span>
+        <div class="seg">
+          <button class={`btn ${mode === 'video' ? 'primary' : ''}`} onClick={() => manual('video')}>📺 วิดีโอ</button>
+          <button class={`btn ${mode === 'audio' ? 'primary' : ''}`} onClick={() => manual('audio')}>🎧 เสียงอย่างเดียว</button>
+        </div>
+      </div>
+      {mode === 'video'
+        ? <VideoView key={`v-${id}`} id={id} start={start} posRef={posRef} onEnded={next} />
+        : me.audioEnabled
+          ? <AudioView key={`a-${id}`} video={video} start={start} posRef={posRef} onEnded={next} onNext={next} />
+          : <div class="audio-view"><p>รถกำลังวิ่ง หยุดวิดีโอไว้ก่อน จะกลับมาเล่นต่อเมื่อรถจอด</p></div>}
+      {mode === 'video' && <div class="video-info"><div class="audio-title">{video.title}</div><div class="muted">{video.channelTitle}</div></div>}
+    </div>
+  );
+}

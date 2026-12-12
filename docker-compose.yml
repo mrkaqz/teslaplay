@@ -1,0 +1,24 @@
+services:
+  teslaplay:
+    build: .
+    image: teslaplay:local
+    restart: unless-stopped
+    env_file: .env
+    volumes:
+      - teslaplay-data:/data
+    # Not published to the host: only cloudflared reaches it.
+    # For a local test, uncomment and set COOKIE_SECURE=false in .env:
+    # ports:
+    #   - "8080:8080"
+
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run
+    environment:
+      - TUNNEL_TOKEN=${TUNNEL_TOKEN}
+    depends_on:
+      - teslaplay
+
+volumes:
+  teslaplay-data:

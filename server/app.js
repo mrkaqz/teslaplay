@@ -1,0 +1,110 @@
+import Fastify from 'fastify';
+import cookie from '@fastify/cookie';
+import rateLimit from '@fastify/rate-limit';
+import fastifyStatic from '@fastify/static';
+import QRCode from 'qrcode';
+import { existsSync } from 'node:fs';
+import { createAuth } from './auth.js';
+import { createGoogle, GoogleError } from './google.js';
+import { createYouTube, ID_RE, CHANNEL_RE, LIST_RE } from './youtube.js';
+import { createAudio, ytDlpResolver } from './audio.js';
+
+// deps lets tests swap in fakes: { store, fetch, audioResolve, now, staticDir }
+export async function buildApp({ cfg, store, fetch = globalThis.fetch, audioResolve, now, staticDir, logger = true }) {
+  const app = Fastify({ logger, trustProxy: true });
+  const auth = createAuth({ store, cfg, now });
+  const google = createGoogle({ cfg, store, fetch, now });
+  const yt = createYouTube({ cfg, store, google, fetch });
+  const audio = createAudio({
+    resolve: audioResolve || ytDlpResolver({ ytDlpPath: cfg.ytDlpPath }),
+    fetch,
+    now,
+  });
+
+  await app.register(cookie);
+  await app.register(rateLimit, { global: false });
+
+  app.addHook('onSend', async (req, reply, payload) => {
+    reply.header('x-content-type-options', 'nosniff');
+    reply.header('referrer-policy', 'strict-origin-when-cross-origin');
+    return payload;
+  });
+
+  app.setErrorHandler((err, req, reply) => {
+    if (err instanceof GoogleError) return reply.code(err.status).send({ error: err.message });
+    if (err.statusCode === 429) return reply.code(429).send({ error: 'Too many attempts, wait a moment' });
+    req.log.error(err);
+    return reply.code(err.statusCode || 500).send({ error: err.statusCode ? err.message : 'server error' });
+  });
+
+  app.get('/healthz', async () => ({ ok: true }));
+
+  // ---- app login ----
+  app.post('/api/login', {
+    config: { rateLimit: { max: 10, timeWindow: '15 minutes' } },
+  }, async (req, reply) => {
+    if (!auth.checkPassword(req.body?.password)) return reply.code(401).send({ error: 'Wrong password' });
+    auth.login(reply);
+    return { ok: true };
+  });
+  app.post('/api/logout', async (req, reply) => { auth.logout(req, reply); return { ok: true }; });
+
+  // Everything else under /api needs a session.
+  app.addHook('preHandler', async (req, reply) => {
+    const path = req.url.split('?')[0];
+    if (!path.startsWith('/api/') || path === '/api/login' || path === '/api/logout') return;
+    if (!auth.isAuthed(req)) return reply.code(401).send({ error: 'Log in first' });
+  });
+
+  app.get('/api/me', async () => ({
+    google: { configured: google.configured(), connected: google.connected() },
+    quota: yt.quota(),
+    audioEnabled: cfg.audioEnabled,
+  }));
+
+  // ---- Google sign-in ----
+  app.post('/api/google/device', async (req, reply) => {
+    if (!google.configured()) return reply.code(400).send({ error: 'GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET not set' });
+    const d = await google.startDevice();
+    const qrSvg = await QRCode.toString(d.verificationUrl, { type: 'svg', margin: 1, color: { dark: '#000', light: '#fff' } });
+    return { ...d, qrSvg };
+  });
+  app.post('/api/google/poll', async () => google.poll());
+  app.post('/api/google/signout', async () => { await google.signOut(); return { ok: true }; });
+
+  // ---- YouTube ----
+  const page = (q) => (typeof q.pageToken === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(q.pageToken) ? q.pageToken : undefined);
+  const bad = (reply, what) => reply.code(400).send({ error: `bad ${what}` });
+
+  app.get('/api/home', async () => yt.home());
+  app.get('/api/subscriptions', async () => ({ channels: await yt.subscriptions() }));
+  app.get('/api/channel/:id', async (req, reply) => (
+    CHANNEL_RE.test(req.params.id) ? yt.channel(req.params.id, page(req.query)) : bad(reply, 'channel id')));
+  app.get('/api/playlists', async () => ({ playlists: await yt.playlists() }));
+  app.get('/api/playlist/:id', async (req, reply) => (
+    LIST_RE.test(req.params.id) ? yt.playlist(req.params.id, page(req.query)) : bad(reply, 'playlist id')));
+  app.get('/api/liked', async (req) => yt.liked(page(req.query)));
+  app.get('/api/search', async (req, reply) => {
+    const q = String(req.query.q || '').trim();
+    if (!q || q.length > 100) return bad(reply, 'search');
+    return yt.search(q);
+  });
+  app.get('/api/video/:id', async (req, reply) => (
+    ID_RE.test(req.params.id) ? { video: await yt.video(req.params.id) } : bad(reply, 'video id')));
+
+  app.get('/api/audio/:id', async (req, reply) => {
+    if (!cfg.audioEnabled) return reply.code(404).send({ error: 'audio mode is off' });
+    return audio.handle(req, reply);
+  });
+
+  // ---- web app ----
+  if (staticDir && existsSync(staticDir)) {
+    await app.register(fastifyStatic, { root: staticDir, wildcard: false });
+    app.setNotFoundHandler((req, reply) => {
+      if (req.url.startsWith('/api/') || req.url.startsWith('/assets/')) return reply.code(404).send({ error: 'not found' });
+      return reply.sendFile('index.html');
+    });
+  }
+
+  return app;
+}
