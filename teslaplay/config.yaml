@@ -1,0 +1,28 @@
+# Home Assistant add-on. The image is built from the Dockerfile in the repository root;
+# to release, raise "version" and add a line to CHANGELOG.md.
+name: TeslaPlay
+version: "1.0.0"
+slug: teslaplay
+description: Your own YouTube account in the car browser, served from home
+url: https://github.com/mrkaqz/teslaplay
+arch:
+  - aarch64
+  - amd64
+image: ghcr.io/mrkaqz/teslaplay
+startup: application
+boot: auto
+ports:
+  7540/tcp: 7540
+ports_description:
+  7540/tcp: Web interface
+webui: http://[HOST]:[PORT:7540]/
+# Downloaded videos are only a cache: keep them out of Home Assistant backups.
+backup_exclude:
+  - "videos/*"
+  - "*/videos/*"
+options:
+  video_cache_mb: 2000
+  reset_password: false
+schema:
+  video_cache_mb: int(100,100000)
+  reset_password: bool

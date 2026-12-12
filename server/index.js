@@ -5,6 +5,7 @@ import { ensureSecret, loadConfig } from './config.js';
 import { openStore } from './db.js';
 import { buildApp } from './app.js';
 import { createDebugLog } from './debuglog.js';
+import { applyPasswordReset } from './settings.js';
 
 const { cfg, errors } = loadConfig();
 if (errors.length) {
@@ -13,6 +14,7 @@ if (errors.length) {
 }
 const store = openStore({ dataDir: cfg.dataDir, secret: ensureSecret(cfg) });
 setInterval(() => store.purge(), 60 * 60_000).unref();
+if (applyPasswordReset(store, cfg.resetPassword)) console.log('Password cleared by the reset_password option: open the app to set a new one.');
 
 const here = dirname(fileURLToPath(import.meta.url));
 const debug = createDebugLog();

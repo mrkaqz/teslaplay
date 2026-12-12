@@ -79,6 +79,17 @@ git clone https://github.com/mrkaqz/teslaplay.git
 cd teslaplay && docker compose up -d --build
 ```
 
+### ติดตั้งเป็น Home Assistant add-on (แทนข้อ 2)
+
+ใช้ได้กับ Home Assistant OS / Supervised (x86_64 หรือ ARM64)
+
+[![เพิ่ม repository ใน Home Assistant](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Fmrkaqz%2Fteslaplay)
+
+1. **Settings → Apps (Add-ons) → Install app → ⋮ → Repositories** เพิ่ม `https://github.com/mrkaqz/teslaplay`
+2. ติดตั้ง **TeslaPlay** กด **Start** แล้วกด **Open Web UI** เพื่อตั้งค่าครั้งแรก
+
+รายละเอียดอยู่ใน [teslaplay/DOCS.md](teslaplay/DOCS.md)
+
 ### 3. ตั้งค่าครั้งแรก
 
 เปิด `http://<IP ของเครื่องที่รัน TeslaPlay>:7540` จากวง LAN แล้วตั้งรหัสผ่าน และใส่ Google Client ID / Client secret ค่าทั้งหมดเก็บถาวรใน volume `teslaplay-data` และแก้ได้ภายหลังในหน้า **ตั้งค่า**

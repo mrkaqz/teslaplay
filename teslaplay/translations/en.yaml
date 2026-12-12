@@ -1,0 +1,7 @@
+configuration:
+  video_cache_mb:
+    name: Video cache size (MB)
+    description: Space for downloaded videos and audio. The oldest files are removed first.
+  reset_password:
+    name: Reset the app password
+    description: Turn on, restart the add-on, then set a new password on the web page. Turn it off again afterwards.

@@ -22,7 +22,7 @@ RUN node -e " \
     .catch(e => { console.error(e); process.exit(1); });"
 
 # ---- runtime ----
-FROM node:22-bookworm-slim
+FROM node:22-bookworm-slim AS runtime
 RUN apt-get update \
   && apt-get install -y --no-install-recommends ffmpeg \
   && rm -rf /var/lib/apt/lists/*
@@ -38,9 +38,18 @@ COPY docker-entrypoint.sh /usr/local/bin/
 RUN chmod +x /usr/local/bin/docker-entrypoint.sh
 ARG APP_VERSION=dev
 ENV NODE_ENV=production PORT=7540 DATA_DIR=/data APP_VERSION=$APP_VERSION PATH=/opt/yt-dlp:$PATH
-USER node
+# No USER here: the entrypoint drops to "node" after preparing the data folder.
 EXPOSE 7540
 VOLUME ["/data"]
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s \
   CMD node -e "fetch('http://127.0.0.1:'+process.env.PORT+'/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
 ENTRYPOINT ["docker-entrypoint.sh"]
+
+# ---- labels Home Assistant reads from the add-on image ----
+FROM runtime AS arch-amd64
+LABEL io.hass.arch=amd64
+FROM runtime AS arch-arm64
+LABEL io.hass.arch=aarch64
+FROM arch-${TARGETARCH}
+ARG ADDON_VERSION=dev
+LABEL io.hass.type=app io.hass.version=$ADDON_VERSION

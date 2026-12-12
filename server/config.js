@@ -2,9 +2,20 @@ import { randomBytes } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+// Home Assistant writes the add-on's options here. There is no such file under plain Docker.
+function addonOptions(dataDir) {
+  try {
+    return JSON.parse(readFileSync(join(dataDir, 'options.json'), 'utf8')) || {};
+  } catch (e) {
+    if (e.code !== 'ENOENT') console.error(`could not read add-on options: ${e.message}`);
+    return {};
+  }
+}
+
 // Reads settings from environment variables. All of them are optional: the setup page
 // stores the password and Google client on disk, and a value set here overrides it.
 export function loadConfig(env = process.env) {
+  const options = addonOptions(env.DATA_DIR || './data');
   const cfg = {
     port: Number(env.PORT || 7540),
     host: env.HOST || '0.0.0.0',
@@ -20,7 +31,8 @@ export function loadConfig(env = process.env) {
     audioEnabled: env.AUDIO_MODE !== 'false',
     videoStreamEnabled: env.VIDEO_STREAM !== 'false',
     fromEnv: { audio: !!env.AUDIO_MODE, video: !!env.VIDEO_STREAM },
-    videoCacheMb: Number(env.VIDEO_CACHE_MB || 5000),
+    videoCacheMb: Number(env.VIDEO_CACHE_MB || options.video_cache_mb || 5000),
+    resetPassword: options.reset_password === true,
     feedCacheMinutes: Number(env.FEED_CACHE_MINUTES || 20),
     dailyQuota: Number(env.YT_DAILY_QUOTA || 10000),
   };

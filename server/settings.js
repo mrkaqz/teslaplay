@@ -4,6 +4,26 @@ import { hashPassword, safeEqual, verifyPassword } from './crypto.js';
 const KEY = 'settings';
 export const MIN_PASSWORD = 8;
 
+// Forgets the saved password (and ends all sessions), so the setup page returns.
+export function clearPassword(store) {
+  const { passwordHash, ...rest } = store.getSecret(KEY) || {};
+  store.setSecret(KEY, rest);
+  store.sessionClear();
+}
+
+// For the add-on's "reset_password" option: acts once when it is switched on, so leaving
+// it on doesn't reopen the setup page at every restart.
+export function applyPasswordReset(store, requested) {
+  if (!requested) {
+    store.deleteSecret('password-reset');
+    return false;
+  }
+  if (store.getSecret('password-reset')) return false;
+  clearPassword(store);
+  store.setSecret('password-reset', { done: true });
+  return true;
+}
+
 export function createSettings({ cfg, store }) {
   // Taken before any stored value is copied into cfg, so this is what the environment set.
   const locked = {
