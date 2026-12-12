@@ -26,14 +26,22 @@ export function Login({ onDone }) {
   );
 }
 
-const GoogleHelp = () => (
-  <details class="help">
-    <summary>วิธีขอ Client ID / Client secret (ฟรี)</summary>
+const Ext = ({ href, children }) => <a href={href} target="_blank" rel="noreferrer">{children}</a>;
+
+const GoogleHelp = ({ open }) => (
+  <details class="help" open={open}>
+    <summary>วิธีขอ Google Client ID และ Client secret (ฟรี ประมาณ 5 นาที)</summary>
+    <p>แนะนำให้ทำบนคอมพิวเตอร์หรือมือถือ (ไม่ใช่จอรถ) โดยล็อกอินบัญชี Google ของคุณ</p>
     <ol>
-      <li>เข้า <b>console.cloud.google.com</b> สร้างโปรเจกต์ แล้วเปิด <b>YouTube Data API v3</b></li>
-      <li>ตั้งค่า <b>OAuth consent screen</b> แบบ External และเพิ่มอีเมลของคุณใน Test users</li>
-      <li><b>Credentials → OAuth client ID</b> ชนิด <b>TVs and Limited Input devices</b></li>
+      <li><b>สร้างโปรเจกต์</b>: เปิด <Ext href="https://console.cloud.google.com/projectcreate">console.cloud.google.com/projectcreate</Ext> ตั้งชื่ออะไรก็ได้ เช่น TeslaPlay แล้วกด <b>Create</b> จากนั้นตรวจว่าแถบบนสุดเลือกโปรเจกต์นี้อยู่</li>
+      <li><b>เปิด API</b>: ไปที่ <Ext href="https://console.cloud.google.com/apis/library/youtube.googleapis.com">YouTube Data API v3</Ext> แล้วกด <b>Enable</b></li>
+      <li><b>ตั้งค่าหน้าขออนุญาต</b>: ไปที่ <Ext href="https://console.cloud.google.com/auth/overview">Google Auth Platform</Ext> กด <b>Get started</b> ใส่ชื่อแอปและอีเมลของคุณ เลือก Audience เป็น <b>External</b> แล้วกด <b>Create</b></li>
+      <li><b>เพิ่มตัวเองเป็นผู้ทดสอบ</b>: ที่หน้า <Ext href="https://console.cloud.google.com/auth/audience">Audience</Ext> ใต้ Test users กด <b>Add users</b> แล้วใส่อีเมล Google ที่จะใช้ดู YouTube</li>
+      <li><b>สร้าง Client</b>: ที่หน้า <Ext href="https://console.cloud.google.com/auth/clients">Clients</Ext> กด <b>Create client</b> เลือก Application type เป็น <b>TVs and Limited Input devices</b> (ต้องเป็นชนิดนี้เท่านั้น) แล้วกด <b>Create</b></li>
+      <li><b>คัดลอก Client ID และ Client secret</b> มาวางในช่องของ TeslaPlay ให้คัดลอกทันที เพราะ Google อาจไม่แสดง secret ซ้ำ (ถ้าหายให้สร้าง secret ใหม่)</li>
+      <li>บันทึกแล้วกด <b>เริ่มเชื่อมต่อ</b> สแกน QR ด้วยมือถือ หากเห็นคำเตือน “Google hasn't verified this app” ให้กด <b>Continue</b> (เป็นแอปของคุณเอง)</li>
     </ol>
+    <p class="muted small">ถ้าแอปยังอยู่สถานะ <b>Testing</b> การเชื่อมต่อจะหมดอายุทุก 7 วัน ถ้าไม่อยากเชื่อมต่อใหม่บ่อย ให้กด <b>Publish app</b> ที่หน้า Audience (ใช้คนเดียวไม่ต้องส่งให้ Google ตรวจ)</p>
   </details>
 );
 
@@ -61,7 +69,7 @@ export function Setup({ locked, onDone }) {
       <p class="muted">Google OAuth client (เว้นว่างไว้ก่อน แล้วใส่ทีหลังในหน้าตั้งค่าได้)</p>
       {!locked.googleClientId && <label>Client ID<input autocomplete="off" {...bind('googleClientId')} /></label>}
       {!locked.googleClientSecret && <label>Client secret<input type="password" autocomplete="off" {...bind('googleClientSecret')} /></label>}
-      <GoogleHelp />
+      {!(locked.googleClientId && locked.googleClientSecret) && <GoogleHelp open />}
       <button class="btn primary big" disabled={busy || f.password.length < 8 || !f.again}>บันทึก</button>
       <ErrorBox error={err} />
     </form>

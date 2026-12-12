@@ -99,3 +99,6 @@ main { padding: 8px 24px 60px; max-width: 1900px; margin: 0 auto; }
 .logbox { display: block; width: 100%; height: 320px; margin-top: 12px; padding: 10px; font: 12px/1.4 monospace; white-space: pre; background: var(--panel2); color: inherit; border: 0; border-radius: 10px; }
 .sync-row { position: relative; z-index: 1; }
 .download-meter { width: min(360px, 70%); }
+.help summary { cursor: pointer; min-height: 40px; }
+.help li { margin-bottom: 10px; }
+.help a { color: var(--accent); overflow-wrap: anywhere; }
