@@ -1,7 +1,7 @@
 // Reads settings from environment variables.
 export function loadConfig(env = process.env) {
   const cfg = {
-    port: Number(env.PORT || 8080),
+    port: Number(env.PORT || 7540),
     host: env.HOST || '0.0.0.0',
     dataDir: env.DATA_DIR || './data',
     appPassword: env.APP_PASSWORD || '',

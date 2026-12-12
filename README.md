@@ -42,17 +42,15 @@ YouTube ด้วยบัญชีของคุณเอง สำหรั�
    - Application type: **TVs and Limited Input devices**
    - คัดลอก **Client ID** และ **Client secret**
 
-### 2. สร้าง Cloudflare Tunnel
+### 2. ตั้งค่า Cloudflare Tunnel (ที่มีอยู่แล้ว)
 
-1. Cloudflare dashboard → **Zero Trust → Networks → Tunnels → Create a tunnel** → เลือก **Cloudflared**
-2. ตั้งชื่อ แล้วคัดลอก **token** (ส่วนหลัง `--token` ในคำสั่งติดตั้ง)
-3. **Public hostname**: เช่น `play.yourdomain.com` → Service: `HTTP` `teslaplay:8080`
+compose นี้ไม่รวม cloudflared ให้เพิ่ม **Public hostname** ใน tunnel ของคุณ: เช่น `play.yourdomain.com` → Service: `HTTP` `<IP ของเครื่องที่รัน TeslaPlay>:7540`
 
 ### 3. รัน
 
 #### วิธีที่ 1: ดึง Docker image จาก GitHub (แนะนำ — ใช้ได้ทั้ง x86_64 และ ARM64 ไม่ต้อง build เอง)
 
-สร้างโฟลเดอร์ `teslaplay` แล้วสร้างไฟล์ `.env` (ดูตัวอย่างจาก [.env.example](.env.example)) โดยใส่ `APP_PASSWORD`, `APP_SECRET` (`openssl rand -base64 48`), `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `TUNNEL_TOKEN` และ `COOKIE_SECURE=true`
+สร้างโฟลเดอร์ `teslaplay` แล้วสร้างไฟล์ `.env` (ดูตัวอย่างจาก [.env.example](.env.example)) โดยใส่ `APP_PASSWORD`, `APP_SECRET` (`openssl rand -base64 48`), `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` และ `COOKIE_SECURE=true`
 
 จากนั้นสร้างไฟล์ `docker-compose.yml`:
 
@@ -62,17 +60,12 @@ services:
     image: ghcr.io/mrkaqz/teslaplay:latest
     restart: unless-stopped
     env_file: .env
+    environment:
+      - PORT=7540
+    ports:
+      - "7540:7540"
     volumes:
       - teslaplay-data:/data
-
-  cloudflared:
-    image: cloudflare/cloudflared:latest
-    restart: unless-stopped
-    command: tunnel --no-autoupdate run
-    environment:
-      - TUNNEL_TOKEN=${TUNNEL_TOKEN}
-    depends_on:
-      - teslaplay
 
 volumes:
   teslaplay-data:
@@ -94,7 +87,7 @@ git clone https://github.com/mrkaqz/teslaplay.git
 cd teslaplay && cp .env.example .env
 ```
 
-แก้ `.env`: ใส่ `APP_PASSWORD`, `APP_SECRET` (สร้างด้วย `openssl rand -base64 48`), `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `TUNNEL_TOKEN`
+แก้ `.env`: ใส่ `APP_PASSWORD`, `APP_SECRET` (สร้างด้วย `openssl rand -base64 48`), `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`
 
 ```bash
 docker compose up -d --build
@@ -131,7 +124,7 @@ git pull && docker compose up -d --build
 - refresh token ของ Google เข้ารหัส AES-256-GCM ด้วย `APP_SECRET` เก็บใน volume `teslaplay-data` (SQLite)
 - access token อยู่บนเซิร์ฟเวอร์เท่านั้น เบราว์เซอร์ไม่เคยเห็น
 - ตั้งค่า → **ยกเลิกการเชื่อมต่อ Google** จะเพิกถอน token ที่ Google และลบออกจากเครื่อง
-- พอร์ตแอปไม่ได้เปิดออกนอก Docker; เข้าได้ผ่าน Cloudflare Tunnel เท่านั้น (เพิ่ม Cloudflare Access ซ้อนได้ ถ้าเบราว์เซอร์รถล็อกอินได้)
+- พอร์ต 7540 เปิดบนเครื่องโฮสต์ (เครื่องอื่นในวง LAN เข้าถึงได้) อย่าทำ port forward ที่เราเตอร์; ให้เข้าจากภายนอกผ่าน Cloudflare Tunnel เท่านั้น (เพิ่ม Cloudflare Access ซ้อนได้ ถ้าเบราว์เซอร์รถล็อกอินได้)
 
 ## พัฒนา
 
