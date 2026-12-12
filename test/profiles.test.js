@@ -99,6 +99,18 @@ describe('driver profiles', () => {
     expect((await call('PATCH', '/api/profiles/nope', { name: 'x' })).statusCode).toBe(404);
   });
 
+  it('keeps the end-of-playback choice per driver', async () => {
+    const { me, connect, call } = await setup();
+    const ann = await connect('ann');
+    const bob = await connect('bob', 'new');
+    expect((await me()).profile).toMatchObject({ autoplayVideo: false, autoplayAudio: true });
+    expect((await call('PATCH', `/api/profiles/${bob.id}`, { autoplayVideo: true, autoplayAudio: false })).statusCode).toBe(200);
+    expect((await call('PATCH', `/api/profiles/${bob.id}`, { autoplayVideo: 'yes' })).statusCode).toBe(400);
+    const m = await me();
+    expect(m.profile).toMatchObject({ name: 'bob', autoplayVideo: true, autoplayAudio: false });
+    expect(m.profiles.find((p) => p.id === ann.id)).toMatchObject({ autoplayVideo: false, autoplayAudio: true });
+  });
+
   it('signs everyone out when the Google client changes', async () => {
     const { me, connect, call } = await setup();
     await connect('ann');

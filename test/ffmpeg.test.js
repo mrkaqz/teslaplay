@@ -46,7 +46,8 @@ describe.skipIf(!hasFfmpeg)('ffmpeg output', () => {
 
   it('finds the keyframe a seek starts from', async () => {
     expect(await findKeyframe(source, 12.3)).toBeCloseTo(10, 1);
-    expect(await findKeyframe(source, 15)).toBeCloseTo(15, 1);
+    // Not exactly 15: ffmpeg versions differ by some milliseconds in the timestamps they write.
+    expect(await findKeyframe(source, 15.2)).toBeCloseTo(15, 1);
     expect(await findKeyframe('no-such-file', 12.3)).toBe(12.3);
   }, 60_000);
 

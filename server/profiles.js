@@ -2,6 +2,8 @@
 import { randomBytes } from 'node:crypto';
 
 const KEY = 'profiles';
+// What a driver can choose to happen when something ends: go on to the next one, or back home.
+export const AUTOPLAY_DEFAULTS = { autoplayVideo: false, autoplayAudio: true };
 const OLD_TOKEN = 'google_token'; // the single sign-in used before there were profiles
 export const tokenKey = (id) => `${OLD_TOKEN}:${id}`;
 export const newProfileId = () => randomBytes(6).toString('hex');

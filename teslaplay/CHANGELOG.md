@@ -3,7 +3,7 @@
 ## 1.1.1
 
 - Fixed: skipping or dragging the progress bar could stall and restart over and over, and left picture and sound a few seconds apart.
-- When a video finishes the app returns to the home page. Audio-only mode still goes on to the next track.
+- New setting for each driver: when something ends, play the next one or return to the home page. By default video returns home and audio-only goes on.
 
 ## 1.1.0
 

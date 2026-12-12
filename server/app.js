@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { createAuth } from './auth.js';
 import { createSettings, MIN_PASSWORD } from './settings.js';
 import { createGoogle, GoogleError } from './google.js';
-import { createProfiles, newProfileId, tokenKey, PROFILE_ID_RE } from './profiles.js';
+import { createProfiles, newProfileId, tokenKey, AUTOPLAY_DEFAULTS, PROFILE_ID_RE } from './profiles.js';
 import { createYouTube, ID_RE, CHANNEL_RE, LIST_RE } from './youtube.js';
 import { createAudio, ytDlpResolver, AUDIO_FORMAT } from './audio.js';
 import { sendMedia } from './sendmedia.js';
@@ -153,7 +153,14 @@ export async function buildApp({ cfg, store, fetch = globalThis.fetch, audioReso
   app.get('/api/me', async (req) => {
     for (const p of profiles.list()) if (!p.named && google.for(p.id).connected()) await nameProfile(p.id);
     const id = currentId(req);
-    const list = profiles.list().map((p) => ({ id: p.id, name: p.name, thumb: p.thumb, connected: google.for(p.id).connected() }));
+    const list = profiles.list().map((p) => ({
+      id: p.id,
+      name: p.name,
+      thumb: p.thumb,
+      connected: google.for(p.id).connected(),
+      autoplayVideo: p.autoplayVideo ?? AUTOPLAY_DEFAULTS.autoplayVideo,
+      autoplayAudio: p.autoplayAudio ?? AUTOPLAY_DEFAULTS.autoplayAudio,
+    }));
     return {
       google: { configured: google.configured(), connected: !!id && google.for(id).connected() },
       profile: list.find((p) => p.id === id) || null,
@@ -175,9 +182,15 @@ export async function buildApp({ cfg, store, fetch = globalThis.fetch, audioReso
     return { ok: true };
   }));
   app.patch('/api/profiles/:id', driver((p, req, reply) => {
-    const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
-    if (!name || name.length > 40) return reply.code(400).send({ error: 'bad name' });
-    profiles.update(p.id, { name, named: true });
+    const patch = {};
+    if (req.body?.name !== undefined) {
+      const name = typeof req.body.name === 'string' ? req.body.name.trim() : '';
+      if (!name || name.length > 40) return reply.code(400).send({ error: 'bad name' });
+      Object.assign(patch, { name, named: true });
+    }
+    for (const f of Object.keys(AUTOPLAY_DEFAULTS)) if (typeof req.body?.[f] === 'boolean') patch[f] = req.body[f];
+    if (!Object.keys(patch).length) return reply.code(400).send({ error: 'nothing to change' });
+    profiles.update(p.id, patch);
     return { ok: true };
   }));
   app.delete('/api/profiles/:id', driver(async (p) => {

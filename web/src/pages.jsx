@@ -244,6 +244,31 @@ function DriverList({ me, onChange }) {
   );
 }
 
+function AutoplaySettings({ me, onChange }) {
+  const [err, setErr] = useState(null);
+  const { profile } = me;
+  if (!profile) return null;
+  const set = async (field, value) => {
+    setErr(null);
+    try { await api(`profiles/${profile.id}`, { method: 'PATCH', body: { [field]: value } }); onChange(); } catch (e) { setErr(e); }
+  };
+  const box = (field, label) => (
+    <label class="check">
+      <input type="checkbox" checked={profile[field]} onChange={(e) => set(field, e.currentTarget.checked)} />
+      {label}
+    </label>
+  );
+  return (
+    <>
+      <h2>เมื่อเล่นจบ ({profile.name})</h2>
+      {box('autoplayVideo', 'วิดีโอ: เล่นรายการถัดไปต่อ')}
+      {me.audioEnabled && box('autoplayAudio', 'เสียงอย่างเดียว: เล่นรายการถัดไปต่อ')}
+      <p class="muted small">ไม่ติ๊ก = กลับหน้าแรกเมื่อเล่นจบ</p>
+      <ErrorBox error={err} />
+    </>
+  );
+}
+
 // "profile": a driver's id, "new" for another driver, or nothing for the current one.
 export function Connect({ me, profile, onDone, onCancel }) {
   const [dev, setDev] = useState(null);
@@ -406,6 +431,7 @@ export function Settings({ me, onChange }) {
     <div class="panel narrow">
       <h1>ตั้งค่า</h1>
       <DriverList me={me} onChange={onChange} />
+      <AutoplaySettings me={me} onChange={onChange} />
       <p>โควตา YouTube API วันนี้: {me.quota.used.toLocaleString()} / {me.quota.limit.toLocaleString()} ({pct}%)</p>
       <div class="meter"><div style={{ width: `${Math.min(100, pct)}%` }} /></div>
       <SettingsForm onChange={onChange} />

@@ -182,9 +182,9 @@ export function Player({ id, me }) {
   const ended = () => {
     endedRef.current = true;
     reportPlayback({ id, event: 'end', mode: shown });
-    // A finished video returns to the home page. Audio only goes on to the next track, so that
-    // nobody has to touch the screen while driving.
-    if (mode === 'audio' && next()) return;
+    // The driver chooses, in Settings, between the next one and the home page.
+    const goOn = mode === 'audio' ? me.profile?.autoplayAudio ?? true : me.profile?.autoplayVideo ?? false;
+    if (goOn && next()) return;
     go('/');
   };
 
