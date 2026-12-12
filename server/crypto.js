@@ -1,4 +1,4 @@
-import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 
 const keyFrom = (secret, purpose) => createHash('sha256').update(`${purpose}:${secret}`).digest();
 
@@ -25,4 +25,15 @@ export function safeEqual(a, b) {
   const ha = createHash('sha256').update(String(a)).digest();
   const hb = createHash('sha256').update(String(b)).digest();
   return timingSafeEqual(ha, hb);
+}
+
+export function hashPassword(password) {
+  const salt = randomBytes(16);
+  return `${salt.toString('base64')}.${scryptSync(password, salt, 32).toString('base64')}`;
+}
+
+export function verifyPassword(password, stored) {
+  if (!stored) return false;
+  const [salt, hash] = stored.split('.');
+  return safeEqual(scryptSync(password, Buffer.from(salt, 'base64'), 32).toString('base64'), hash);
 }

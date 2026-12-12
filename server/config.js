@@ -1,4 +1,9 @@
-// Reads settings from environment variables.
+import { randomBytes } from 'node:crypto';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+// Reads settings from environment variables. All of them are optional: the setup page
+// stores the password and Google client on disk, and a value set here overrides it.
 export function loadConfig(env = process.env) {
   const cfg = {
     port: Number(env.PORT || 7540),
@@ -8,17 +13,32 @@ export function loadConfig(env = process.env) {
     appSecret: env.APP_SECRET || '',
     googleClientId: env.GOOGLE_CLIENT_ID || '',
     googleClientSecret: env.GOOGLE_CLIENT_SECRET || '',
-    // Secure cookies need HTTPS. Cloudflare Tunnel gives HTTPS; set COOKIE_SECURE=false only for local http testing.
-    cookieSecure: env.COOKIE_SECURE !== 'false',
+    // undefined = follow the request: Secure over HTTPS (the tunnel), not over plain HTTP on the LAN.
+    cookieSecure: env.COOKIE_SECURE ? env.COOKIE_SECURE !== 'false' : undefined,
     ytDlpPath: env.YTDLP_PATH || 'yt-dlp',
     ffmpegPath: env.FFMPEG_PATH || 'ffmpeg',
     audioEnabled: env.AUDIO_MODE !== 'false',
     videoStreamEnabled: env.VIDEO_STREAM !== 'false',
+    fromEnv: { audio: !!env.AUDIO_MODE, video: !!env.VIDEO_STREAM },
     feedCacheMinutes: Number(env.FEED_CACHE_MINUTES || 20),
     dailyQuota: Number(env.YT_DAILY_QUOTA || 10000),
   };
-  const missing = [];
-  if (!cfg.appPassword) missing.push('APP_PASSWORD');
-  if (!cfg.appSecret || cfg.appSecret.length < 32) missing.push('APP_SECRET (32+ chars)');
-  return { cfg, missing };
+  const errors = [];
+  if (cfg.appSecret && cfg.appSecret.length < 32) errors.push('APP_SECRET must be 32+ characters (or leave it unset)');
+  return { cfg, errors };
+}
+
+// The key that encrypts stored data and signs cookies: APP_SECRET, else generated once and kept in the data folder.
+export function ensureSecret(cfg) {
+  if (cfg.appSecret) return cfg.appSecret;
+  mkdirSync(cfg.dataDir, { recursive: true });
+  const file = join(cfg.dataDir, 'secret.key');
+  try {
+    writeFileSync(file, randomBytes(48).toString('base64'), { flag: 'wx', mode: 0o600 });
+  } catch (e) {
+    if (e.code !== 'EEXIST') throw e;
+  }
+  cfg.appSecret = readFileSync(file, 'utf8').trim();
+  if (cfg.appSecret.length < 32) throw new Error(`${file} is damaged; delete it to make a new one`);
+  return cfg.appSecret;
 }

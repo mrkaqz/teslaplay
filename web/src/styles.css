@@ -90,3 +90,9 @@ main { padding: 8px 24px 60px; max-width: 1900px; margin: 0 auto; }
   .tabs a { padding: 10px 16px; font-size: 17px; }
   .modebar .seg { margin-left: 0; }
 }
+
+.panel label { display: block; margin-top: 12px; }
+.panel label input { margin-top: 4px; }
+.panel label.check { display: flex; align-items: center; gap: 12px; min-height: 48px; cursor: pointer; }
+.panel label.check input { width: 26px; height: 26px; margin: 0; }
+.help { margin-top: 12px; color: var(--muted); }

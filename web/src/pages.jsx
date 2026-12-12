@@ -25,6 +25,106 @@ export function Login({ onDone }) {
   );
 }
 
+const GoogleHelp = () => (
+  <details class="help">
+    <summary>วิธีขอ Client ID / Client secret (ฟรี)</summary>
+    <ol>
+      <li>เข้า <b>console.cloud.google.com</b> สร้างโปรเจกต์ แล้วเปิด <b>YouTube Data API v3</b></li>
+      <li>ตั้งค่า <b>OAuth consent screen</b> แบบ External และเพิ่มอีเมลของคุณใน Test users</li>
+      <li><b>Credentials → OAuth client ID</b> ชนิด <b>TVs and Limited Input devices</b></li>
+    </ol>
+  </details>
+);
+
+export function Setup({ locked, onDone }) {
+  const [f, setF] = useState({ password: '', again: '', googleClientId: '', googleClientSecret: '' });
+  const [err, setErr] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const bind = (k) => ({ value: f[k], onInput: (e) => setF({ ...f, [k]: e.currentTarget.value }) });
+  const submit = async (e) => {
+    e.preventDefault();
+    if (f.password !== f.again) { setErr(new Error('รหัสผ่านสองช่องไม่ตรงกัน')); return; }
+    setBusy(true); setErr(null);
+    try { await api('setup', { method: 'POST', body: f }); onDone(); }
+    catch (x) { setErr(x); setBusy(false); }
+  };
+  return (
+    <form class="panel narrow" onSubmit={submit}>
+      <h1>ตั้งค่า TeslaPlay ครั้งแรก</h1>
+      <label>รหัสผ่านเข้าแอป (อย่างน้อย 8 ตัว)
+        <input type="password" autocomplete="new-password" {...bind('password')} autofocus />
+      </label>
+      <label>ยืนยันรหัสผ่าน
+        <input type="password" autocomplete="new-password" {...bind('again')} />
+      </label>
+      <p class="muted">Google OAuth client (เว้นว่างไว้ก่อน แล้วใส่ทีหลังในหน้าตั้งค่าได้)</p>
+      {!locked.googleClientId && <label>Client ID<input autocomplete="off" {...bind('googleClientId')} /></label>}
+      {!locked.googleClientSecret && <label>Client secret<input type="password" autocomplete="off" {...bind('googleClientSecret')} /></label>}
+      <GoogleHelp />
+      <button class="btn primary big" disabled={busy || f.password.length < 8 || !f.again}>บันทึก</button>
+      <ErrorBox error={err} />
+    </form>
+  );
+}
+
+function SettingsForm({ onChange }) {
+  const [s, setS] = useState(null);
+  const [f, setF] = useState({});
+  const [msg, setMsg] = useState(null);
+  const [err, setErr] = useState(null);
+  useEffect(() => { api('settings').then(setS, setErr); }, []);
+  if (!s) return <ErrorBox error={err} />;
+
+  const bind = (k) => ({ value: f[k] || '', onInput: (e) => setF({ ...f, [k]: e.currentTarget.value }) });
+  const save = async (body) => {
+    setErr(null); setMsg(null);
+    try {
+      setS(await api('settings', { method: 'POST', body }));
+      setF({}); setMsg('บันทึกแล้ว ✅'); onChange();
+    } catch (e) { setErr(e); }
+  };
+  const submit = (body) => (e) => { e.preventDefault(); save(body()); };
+  const toggle = (k, label) => (
+    <label class="check">
+      <input type="checkbox" checked={s[k]} disabled={s.locked[k]} onChange={(e) => save({ [k]: e.currentTarget.checked })} />
+      {label}{s.locked[k] && <span class="muted small"> (กำหนดใน .env)</span>}
+    </label>
+  );
+
+  return (
+    <>
+      {toggle('audioEnabled', 'โหมดเสียงอย่างเดียว')}
+      {toggle('videoStreamEnabled', 'ตัวเล่นแบบ canvas (yt-dlp)')}
+
+      <h2>Google OAuth client</h2>
+      {s.locked.googleClientId && s.locked.googleClientSecret ? <p class="muted">กำหนดใน .env</p> : (
+        <form onSubmit={submit(() => ({ googleClientId: f.googleClientId, googleClientSecret: f.googleClientSecret }))}>
+          <label>Client ID
+            <input autocomplete="off" placeholder={s.googleClientId} disabled={s.locked.googleClientId} {...bind('googleClientId')} />
+          </label>
+          <label>Client secret
+            <input type="password" autocomplete="off" placeholder={s.googleClientSecretSet ? 'ตั้งค่าแล้ว (เว้นว่าง = ไม่เปลี่ยน)' : ''} disabled={s.locked.googleClientSecret} {...bind('googleClientSecret')} />
+          </label>
+          <p class="muted small">ถ้าเปลี่ยน Client ID ต้องเชื่อมต่อ Google ใหม่</p>
+          <GoogleHelp />
+          <button class="btn big" disabled={!f.googleClientId && !f.googleClientSecret}>บันทึก Google client</button>
+        </form>
+      )}
+
+      {!s.locked.password && (
+        <form onSubmit={submit(() => ({ currentPassword: f.currentPassword, newPassword: f.newPassword }))}>
+          <h2>เปลี่ยนรหัสผ่าน</h2>
+          <label>รหัสผ่านเดิม<input type="password" autocomplete="current-password" {...bind('currentPassword')} /></label>
+          <label>รหัสผ่านใหม่ (อย่างน้อย 8 ตัว)<input type="password" autocomplete="new-password" {...bind('newPassword')} /></label>
+          <button class="btn big" disabled={!f.currentPassword || (f.newPassword || '').length < 8}>เปลี่ยนรหัสผ่าน</button>
+        </form>
+      )}
+      {msg && <p>{msg}</p>}
+      <ErrorBox error={err} />
+    </>
+  );
+}
+
 export function Connect({ me, onDone }) {
   const [dev, setDev] = useState(null);
   const [status, setStatus] = useState('idle');
@@ -58,7 +158,8 @@ export function Connect({ me, onDone }) {
     return (
       <div class="panel narrow">
         <h1>ยังไม่ได้ตั้งค่า Google</h1>
-        <p>ใส่ <code>GOOGLE_CLIENT_ID</code> และ <code>GOOGLE_CLIENT_SECRET</code> ในไฟล์ <code>.env</code> แล้วรีสตาร์ท container (ดู README)</p>
+        <p>ใส่ Google Client ID และ Client secret ในหน้าตั้งค่าก่อน</p>
+        <button class="btn primary big" onClick={() => go('/settings')}>ไปหน้าตั้งค่า</button>
       </div>
     );
   }
@@ -191,7 +292,7 @@ export function Settings({ me, onChange }) {
       <p>บัญชี Google: {me.google.connected ? 'เชื่อมต่อแล้ว ✅' : 'ยังไม่เชื่อมต่อ'}</p>
       <p>โควตา YouTube API วันนี้: {me.quota.used.toLocaleString()} / {me.quota.limit.toLocaleString()} ({pct}%)</p>
       <div class="meter"><div style={{ width: `${Math.min(100, pct)}%` }} /></div>
-      <p>โหมดเสียงอย่างเดียวขณะรถวิ่ง: {me.audioEnabled ? 'เปิด' : 'ปิด'}</p>
+      <SettingsForm onChange={onChange} />
       {me.google.connected
         ? <button class="btn big" onClick={signOut}>ยกเลิกการเชื่อมต่อ Google</button>
         : <button class="btn primary big" onClick={() => go('/connect')}>เชื่อมต่อ Google</button>}

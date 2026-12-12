@@ -5,6 +5,7 @@ import fastifyStatic from '@fastify/static';
 import QRCode from 'qrcode';
 import { existsSync } from 'node:fs';
 import { createAuth } from './auth.js';
+import { createSettings, MIN_PASSWORD } from './settings.js';
 import { createGoogle, GoogleError } from './google.js';
 import { createYouTube, ID_RE, CHANNEL_RE, LIST_RE } from './youtube.js';
 import { createAudio, ytDlpResolver } from './audio.js';
@@ -13,7 +14,8 @@ import { createVideoStream, ytDlpVideoResolver } from './stream.js';
 // deps lets tests swap in fakes: { store, fetch, audioResolve, videoResolve, spawnFfmpeg, now, staticDir }
 export async function buildApp({ cfg, store, fetch = globalThis.fetch, audioResolve, videoResolve, spawnFfmpeg, now, staticDir, logger = true }) {
   const app = Fastify({ logger, trustProxy: true });
-  const auth = createAuth({ store, cfg, now });
+  const settings = createSettings({ cfg, store });
+  const auth = createAuth({ store, cfg, settings, now });
   const google = createGoogle({ cfg, store, fetch, now });
   const yt = createYouTube({ cfg, store, google, fetch });
   const audio = createAudio({
@@ -51,15 +53,41 @@ export async function buildApp({ cfg, store, fetch = globalThis.fetch, audioReso
     config: { rateLimit: { max: 10, timeWindow: '15 minutes' } },
   }, async (req, reply) => {
     if (!auth.checkPassword(req.body?.password)) return reply.code(401).send({ error: 'Wrong password' });
-    auth.login(reply);
+    auth.login(req, reply);
     return { ok: true };
   });
   app.post('/api/logout', async (req, reply) => { auth.logout(req, reply); return { ok: true }; });
 
+  // ---- first-time setup ----
+  const badPassword = (pw) => typeof pw !== 'string' || pw.length < MIN_PASSWORD || pw.length > 200;
+  // Google values from a form: empty means "leave as it is".
+  const googleFields = (body) => {
+    const out = {};
+    for (const f of ['googleClientId', 'googleClientSecret']) {
+      const v = typeof body?.[f] === 'string' ? body[f].trim() : '';
+      if (v.length > 300 || /\s/.test(v)) throw Object.assign(new Error(`bad ${f}`), { statusCode: 400 });
+      if (v) out[f] = v;
+    }
+    return out;
+  };
+
+  app.get('/api/setup', async () => ({ required: settings.setupRequired(), locked: settings.locked }));
+  app.post('/api/setup', async (req, reply) => {
+    if (!settings.setupRequired()) return reply.code(409).send({ error: 'Already set up' });
+    const password = req.body?.password;
+    if (badPassword(password)) return reply.code(400).send({ error: `Password needs at least ${MIN_PASSWORD} characters` });
+    settings.save({ password, ...googleFields(req.body) });
+    store.sessionClear();
+    auth.login(req, reply);
+    return { ok: true };
+  });
+
   // Everything else under /api needs a session.
   app.addHook('preHandler', async (req, reply) => {
     const path = req.url.split('?')[0];
-    if (!path.startsWith('/api/') || path === '/api/login' || path === '/api/logout') return;
+    if (!path.startsWith('/api/') || path === '/api/setup') return;
+    if (settings.setupRequired()) return reply.code(403).send({ error: 'Set up the app first' });
+    if (path === '/api/login' || path === '/api/logout') return;
     if (!auth.isAuthed(req)) return reply.code(401).send({ error: 'Log in first' });
   });
 
@@ -70,9 +98,35 @@ export async function buildApp({ cfg, store, fetch = globalThis.fetch, audioReso
     videoStreamEnabled: cfg.videoStreamEnabled,
   }));
 
+  // ---- settings ----
+  app.get('/api/settings', async () => settings.view());
+  app.post('/api/settings', {
+    config: { rateLimit: { max: 30, timeWindow: '15 minutes' } },
+  }, async (req, reply) => {
+    const body = req.body || {};
+    const patch = googleFields(body);
+    for (const f of ['audioEnabled', 'videoStreamEnabled']) if (typeof body[f] === 'boolean') patch[f] = body[f];
+    if (body.newPassword) {
+      if (settings.locked.password) return reply.code(400).send({ error: 'Password is set by APP_PASSWORD' });
+      // 400, not 401: the session is fine, only the typed password is wrong.
+      if (!settings.checkPassword(body.currentPassword)) return reply.code(400).send({ error: 'Current password is wrong' });
+      if (badPassword(body.newPassword)) return reply.code(400).send({ error: `Password needs at least ${MIN_PASSWORD} characters` });
+      patch.password = body.newPassword;
+    }
+    // A Google token belongs to the client that created it.
+    const newClient = patch.googleClientId && !settings.locked.googleClientId && patch.googleClientId !== cfg.googleClientId;
+    if (newClient) await google.signOut();
+    settings.save(patch);
+    if (patch.password) {
+      store.sessionClear();
+      auth.login(req, reply);
+    }
+    return settings.view();
+  });
+
   // ---- Google sign-in ----
   app.post('/api/google/device', async (req, reply) => {
-    if (!google.configured()) return reply.code(400).send({ error: 'GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET not set' });
+    if (!google.configured()) return reply.code(400).send({ error: 'Google client ID / secret not set, add them in Settings' });
     const d = await google.startDevice();
     const qrSvg = await QRCode.toString(d.verificationUrl, { type: 'svg', margin: 1, color: { dark: '#000', light: '#fff' } });
     return { ...d, qrSvg };

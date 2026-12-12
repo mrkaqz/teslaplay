@@ -30,6 +30,7 @@ export function openStore({ dataDir, secret, now = () => Date.now() }) {
     sAdd: db.prepare('INSERT INTO sessions (id, exp) VALUES (?, ?)'),
     sGet: db.prepare('SELECT exp FROM sessions WHERE id = ?'),
     sDel: db.prepare('DELETE FROM sessions WHERE id = ?'),
+    sClear: db.prepare('DELETE FROM sessions'),
     sPurge: db.prepare('DELETE FROM sessions WHERE exp < ?'),
   };
   // YouTube quota resets at midnight Pacific time.
@@ -38,7 +39,9 @@ export function openStore({ dataDir, secret, now = () => Date.now() }) {
   return {
     getSecret(k) {
       const row = q.secGet.get(k);
-      return row ? JSON.parse(decrypt(secret, row.v)) : null;
+      if (!row) return null;
+      // A value written with another key (APP_SECRET changed) counts as absent.
+      try { return JSON.parse(decrypt(secret, row.v)); } catch { return null; }
     },
     setSecret(k, value) { q.secSet.run(k, encrypt(secret, JSON.stringify(value))); },
     deleteSecret(k) { q.secDel.run(k); },
@@ -54,6 +57,7 @@ export function openStore({ dataDir, secret, now = () => Date.now() }) {
     sessionAdd(id, exp) { q.sAdd.run(id, exp); },
     sessionValid(id) { const r = q.sGet.get(id); return !!r && r.exp > now(); },
     sessionDelete(id) { q.sDel.run(id); },
+    sessionClear() { q.sClear.run(); },
     close() { db.close(); },
   };
 }

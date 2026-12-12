@@ -4,10 +4,9 @@ import { safeEqual, sign } from './crypto.js';
 export const COOKIE = 'tp_session';
 const SESSION_DAYS = 90;
 
-export function createAuth({ store, cfg, now = () => Date.now() }) {
+export function createAuth({ store, cfg, settings, now = () => Date.now() }) {
   const cookieOpts = {
     httpOnly: true,
-    secure: cfg.cookieSecure,
     sameSite: 'lax',
     path: '/',
     maxAge: SESSION_DAYS * 86400,
@@ -21,11 +20,11 @@ export function createAuth({ store, cfg, now = () => Date.now() }) {
   };
 
   return {
-    checkPassword: (pw) => typeof pw === 'string' && safeEqual(pw, cfg.appPassword),
-    login(reply) {
+    checkPassword: (pw) => settings.checkPassword(pw),
+    login(request, reply) {
       const id = randomBytes(24).toString('base64url');
       store.sessionAdd(id, now() + SESSION_DAYS * 86400_000);
-      reply.setCookie(COOKIE, toCookie(id), cookieOpts);
+      reply.setCookie(COOKIE, toCookie(id), { ...cookieOpts, secure: cfg.cookieSecure ?? request.protocol === 'https' });
     },
     logout(request, reply) {
       const id = fromCookie(request.cookies[COOKIE]);

@@ -3,7 +3,6 @@ services:
     build: .
     image: teslaplay:local
     restart: unless-stopped
-    env_file: .env
     environment:
       - PORT=7540
     ports:

@@ -1,15 +1,15 @@
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
-import { loadConfig } from './config.js';
+import { ensureSecret, loadConfig } from './config.js';
 import { openStore } from './db.js';
 import { buildApp } from './app.js';
 
-const { cfg, missing } = loadConfig();
-if (missing.length) {
-  console.error(`Missing settings: ${missing.join(', ')}. See .env.example`);
+const { cfg, errors } = loadConfig();
+if (errors.length) {
+  console.error(errors.join('; '));
   process.exit(1);
 }
-const store = openStore({ dataDir: cfg.dataDir, secret: cfg.appSecret });
+const store = openStore({ dataDir: cfg.dataDir, secret: ensureSecret(cfg) });
 setInterval(() => store.purge(), 60 * 60_000).unref();
 
 const here = dirname(fileURLToPath(import.meta.url));

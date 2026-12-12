@@ -42,24 +42,15 @@ YouTube ด้วยบัญชีของคุณเอง สำหรั�
    - Application type: **TVs and Limited Input devices**
    - คัดลอก **Client ID** และ **Client secret**
 
-### 2. ตั้งค่า Cloudflare Tunnel (ที่มีอยู่แล้ว)
+### 2. รัน
 
-compose นี้ไม่รวม cloudflared ให้เพิ่ม **Public hostname** ใน tunnel ของคุณ: เช่น `play.yourdomain.com` → Service: `HTTP` `<IP ของเครื่องที่รัน TeslaPlay>:7540`
-
-### 3. รัน
-
-#### วิธีที่ 1: ดึง Docker image จาก GitHub (แนะนำ — ใช้ได้ทั้ง x86_64 และ ARM64 ไม่ต้อง build เอง)
-
-สร้างโฟลเดอร์ `teslaplay` แล้วสร้างไฟล์ `.env` (ดูตัวอย่างจาก [.env.example](.env.example)) โดยใส่ `APP_PASSWORD`, `APP_SECRET` (`openssl rand -base64 48`), `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` และ `COOKIE_SECURE=true`
-
-จากนั้นสร้างไฟล์ `docker-compose.yml`:
+ไม่ต้องมีไฟล์ `.env` สร้างไฟล์ `docker-compose.yml`:
 
 ```yaml
 services:
   teslaplay:
     image: ghcr.io/mrkaqz/teslaplay:latest
     restart: unless-stopped
-    env_file: .env
     environment:
       - PORT=7540
     ports:
@@ -77,21 +68,31 @@ volumes:
 docker compose pull && docker compose up -d
 ```
 
-#### วิธีที่ 2: Build เองจากซอร์สโค้ด
+หรือ build เองจากซอร์สโค้ด:
 
 ```bash
 git clone https://github.com/mrkaqz/teslaplay.git
 ```
 
 ```bash
-cd teslaplay && cp .env.example .env
+cd teslaplay && docker compose up -d --build
 ```
 
-แก้ `.env`: ใส่ `APP_PASSWORD`, `APP_SECRET` (สร้างด้วย `openssl rand -base64 48`), `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`
+### 3. ตั้งค่าครั้งแรก
+
+เปิด `http://<IP ของเครื่องที่รัน TeslaPlay>:7540` จากวง LAN แล้วตั้งรหัสผ่าน และใส่ Google Client ID / Client secret ค่าทั้งหมดเก็บถาวรใน volume `teslaplay-data` และแก้ได้ภายหลังในหน้า **ตั้งค่า**
+
+> **สำคัญ:** ตั้งค่าให้เสร็จ **ก่อน** เปิดให้เข้าจากอินเทอร์เน็ต เพราะคนแรกที่เปิดหน้าตั้งค่าจะเป็นคนกำหนดรหัสผ่าน
+
+จากนั้นเพิ่ม **Public hostname** ใน Cloudflare Tunnel ของคุณ (compose นี้ไม่รวม cloudflared): เช่น `play.yourdomain.com` → Service: `HTTP` `<IP ของเครื่อง>:7540`
+
+ลืมรหัสผ่าน: รันคำสั่งนี้แล้วเปิดแอปเพื่อตั้งใหม่
 
 ```bash
-docker compose up -d --build
+docker compose exec teslaplay node server/reset.js
 ```
+
+ยังใช้ไฟล์ `.env` ได้ถ้าต้องการ (ดู [.env.example](.env.example)) โดยเพิ่ม `env_file: .env` ใน service ค่าจาก environment จะมีผลเหนือค่าในหน้าเว็บ
 
 ### 4. ใช้ในรถ
 
@@ -121,7 +122,8 @@ git pull && docker compose up -d --build
 
 ## ความปลอดภัยและข้อมูล
 
-- refresh token ของ Google เข้ารหัส AES-256-GCM ด้วย `APP_SECRET` เก็บใน volume `teslaplay-data` (SQLite)
+- refresh token ของ Google และ Google client secret เข้ารหัส AES-256-GCM เก็บใน volume `teslaplay-data` (SQLite); รหัสผ่านเก็บเป็น hash (scrypt)
+- กุญแจเข้ารหัส (`secret.key`) ถูกสร้างอัตโนมัติใน volume เดียวกัน ใครที่คัดลอก volume ได้จะถอดรหัสได้ หากต้องการแยกกุญแจออก ให้กำหนด `APP_SECRET` เอง
 - access token อยู่บนเซิร์ฟเวอร์เท่านั้น เบราว์เซอร์ไม่เคยเห็น
 - ตั้งค่า → **ยกเลิกการเชื่อมต่อ Google** จะเพิกถอน token ที่ Google และลบออกจากเครื่อง
 - พอร์ต 7540 เปิดบนเครื่องโฮสต์ (เครื่องอื่นในวง LAN เข้าถึงได้) อย่าทำ port forward ที่เราเตอร์; ให้เข้าจากภายนอกผ่าน Cloudflare Tunnel เท่านั้น (เพิ่ม Cloudflare Access ซ้อนได้ ถ้าเบราว์เซอร์รถล็อกอินได้)
@@ -135,7 +137,7 @@ npm install && npm test && npm run build
 ```
 
 ```bash
-APP_PASSWORD=dev APP_SECRET=$(openssl rand -base64 48) COOKIE_SECURE=false DATA_DIR=./data npm run dev
+DATA_DIR=./data npm run dev
 ```
 
 ```bash

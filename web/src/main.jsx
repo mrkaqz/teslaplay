@@ -5,7 +5,7 @@ import { api } from './api.js';
 import { useRoute, go } from './router.js';
 import { Loading } from './components.jsx';
 import { Player } from './Player.jsx';
-import { Channel, Connect, Home, Liked, Login, Playlist, Playlists, Search, Settings, Subscriptions } from './pages.jsx';
+import { Channel, Connect, Home, Liked, Login, Playlist, Playlists, Search, Settings, Setup, Subscriptions } from './pages.jsx';
 
 const TABS = [
   ['/', 'หน้าแรก'],
@@ -18,7 +18,12 @@ const TABS = [
 function App() {
   const route = useRoute();
   const [me, setMe] = useState(undefined); // undefined = loading, null = need login
-  const refresh = () => api('me').then(setMe, (e) => setMe(e.status === 401 ? null : { error: e }));
+  const refresh = async () => {
+    try {
+      const setup = await api('setup');
+      setMe(setup.required ? { setup } : await api('me'));
+    } catch (e) { setMe(e.status === 401 ? null : { error: e }); }
+  };
 
   useEffect(() => {
     refresh();
@@ -29,6 +34,7 @@ function App() {
 
   if (me === undefined) return <Loading />;
   if (me === null) return <Login onDone={refresh} />;
+  if (me.setup) return <Setup locked={me.setup.locked} onDone={refresh} />;
   if (me.error) return <div class="error">{me.error.message}</div>;
 
   const [first, second] = route.parts;
