@@ -20,6 +20,7 @@ export function loadConfig(env = process.env) {
     audioEnabled: env.AUDIO_MODE !== 'false',
     videoStreamEnabled: env.VIDEO_STREAM !== 'false',
     fromEnv: { audio: !!env.AUDIO_MODE, video: !!env.VIDEO_STREAM },
+    videoCacheMb: Number(env.VIDEO_CACHE_MB || 5000),
     feedCacheMinutes: Number(env.FEED_CACHE_MINUTES || 20),
     dailyQuota: Number(env.YT_DAILY_QUOTA || 10000),
   };

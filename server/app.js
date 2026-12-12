@@ -4,16 +4,18 @@ import rateLimit from '@fastify/rate-limit';
 import fastifyStatic from '@fastify/static';
 import QRCode from 'qrcode';
 import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 import { createAuth } from './auth.js';
 import { createSettings, MIN_PASSWORD } from './settings.js';
 import { createGoogle, GoogleError } from './google.js';
 import { createYouTube, ID_RE, CHANNEL_RE, LIST_RE } from './youtube.js';
 import { createAudio, ytDlpResolver } from './audio.js';
-import { createVideoStream, ytDlpVideoResolver } from './stream.js';
+import { createVideoStream, ytDlpVideoResolver, VIDEO_FORMAT } from './stream.js';
+import { createDownloads } from './downloads.js';
 import { createDebugLog } from './debuglog.js';
 
 // deps lets tests swap in fakes: { store, fetch, audioResolve, videoResolve, spawnFfmpeg, now, staticDir }
-export async function buildApp({ cfg, store, fetch = globalThis.fetch, audioResolve, videoResolve, spawnFfmpeg, now, staticDir, logger = true, debug = createDebugLog() }) {
+export async function buildApp({ cfg, store, fetch = globalThis.fetch, audioResolve, videoResolve, spawnFfmpeg, spawnYtDlp, now, staticDir, logger = true, debug = createDebugLog() }) {
   const log = (message) => debug.add(message);
   const app = Fastify({ logger, trustProxy: true });
   const settings = createSettings({ cfg, store });
@@ -26,7 +28,17 @@ export async function buildApp({ cfg, store, fetch = globalThis.fetch, audioReso
     now,
     log,
   });
+  const downloads = createDownloads({
+    dir: join(cfg.dataDir || './data', 'videos'),
+    format: VIDEO_FORMAT,
+    ytDlpPath: cfg.ytDlpPath,
+    maxBytes: (cfg.videoCacheMb || 5000) * 1024 * 1024,
+    spawn: spawnYtDlp,
+    log,
+    now,
+  });
   const stream = createVideoStream({
+    localFile: downloads.file,
     resolve: videoResolve || ytDlpVideoResolver({ ytDlpPath: cfg.ytDlpPath, log }),
     spawn: spawnFfmpeg,
     ffmpegPath: cfg.ffmpegPath,
@@ -34,6 +46,7 @@ export async function buildApp({ cfg, store, fetch = globalThis.fetch, audioReso
     log,
   });
 
+  app.addHook('onClose', async () => downloads.stop());
   await app.register(cookie);
   await app.register(rateLimit, { global: false });
 
@@ -171,6 +184,14 @@ export async function buildApp({ cfg, store, fetch = globalThis.fetch, audioReso
     if (!cfg.audioEnabled) return reply.code(404).send({ error: 'audio mode is off' });
     return audio.handle(req, reply);
   });
+
+  // ---- download before playing ----
+  const download = (action) => async (req, reply) => {
+    if (cfg.videoStreamEnabled === false) return reply.code(404).send({ error: 'video stream is off' });
+    return ID_RE.test(req.params.id) ? action(req.params.id) : bad(reply, 'video id');
+  };
+  app.post('/api/download/:id', download(downloads.start));
+  app.get('/api/download/:id', download(downloads.status));
 
   app.get('/api/stream/:id', async (req, reply) => {
     if (cfg.videoStreamEnabled === false) return reply.code(404).send({ error: 'video stream is off' });

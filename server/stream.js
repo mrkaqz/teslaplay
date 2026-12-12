@@ -5,7 +5,7 @@ import { PassThrough } from 'node:stream';
 import { ID_RE } from './youtube.js';
 import { createYtDlpResolver } from './ytdlp.js';
 
-const VIDEO_FORMAT =
+export const VIDEO_FORMAT =
   'bestvideo[height<=720][vcodec^=avc1]+bestaudio[acodec=opus]/' +
   'bestvideo[height<=720][vcodec^=avc1]+bestaudio/' +
   'best[height<=720][ext=mp4]/best[height<=720]';
@@ -31,7 +31,7 @@ export function buildFfmpegArgs(urls, startSec) {
   ];
 }
 
-export function createVideoStream({ resolve, spawn = nodeSpawn, ffmpegPath = 'ffmpeg', now = () => Date.now(), log = () => {} }) {
+export function createVideoStream({ resolve, spawn = nodeSpawn, ffmpegPath = 'ffmpeg', now = () => Date.now(), log = () => {}, localFile = () => null }) {
   const cache = new Map(); // id -> { urls, exp }
   const inflight = new Map();
 
@@ -113,14 +113,19 @@ export function createVideoStream({ resolve, spawn = nodeSpawn, ffmpegPath = 'ff
       const startSec = Number.isFinite(rawStart) && rawStart > 0 ? Math.floor(rawStart * 1000) / 1000 : 0;
 
       let stream;
+      const file = localFile(id);
       try {
-        const urls = await urlsFor(id, false);
-        try {
-          stream = await startFfmpeg(urls, startSec, request);
-        } catch (first) {
-          log(`ffmpeg ${id} failed, retrying with a new URL: ${first.message}`);
-          const freshUrls = await urlsFor(id, true);
-          stream = await startFfmpeg(freshUrls, startSec, request);
+        if (file) {
+          stream = await startFfmpeg([file], startSec, request);
+        } else {
+          const urls = await urlsFor(id, false);
+          try {
+            stream = await startFfmpeg(urls, startSec, request);
+          } catch (first) {
+            log(`ffmpeg ${id} failed, retrying with a new URL: ${first.message}`);
+            const freshUrls = await urlsFor(id, true);
+            stream = await startFfmpeg(freshUrls, startSec, request);
+          }
         }
       } catch (e) {
         request.log.warn({ err: e.message, id }, 'video stream failed');
@@ -128,7 +133,7 @@ export function createVideoStream({ resolve, spawn = nodeSpawn, ffmpegPath = 'ff
         return reply.code(502).send({ error: 'could not stream this video' });
       }
 
-      log(`video stream ${id} started at ${startSec}s`);
+      log(`video stream ${id} started at ${startSec}s from ${file ? 'the downloaded file' : 'YouTube'}`);
       reply.code(200);
       reply.header('content-type', 'video/mp4');
       reply.header('cache-control', 'private, no-store');

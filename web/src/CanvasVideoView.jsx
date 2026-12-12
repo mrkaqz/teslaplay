@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { createCanvasPlayer } from './canvasEngine.js';
 import { note } from './log.js';
+import { api } from './api.js';
+import { downloadLabel, waitForDownload } from './download.js';
 
 const mmss = (t) => {
   const s = Math.max(0, Math.floor(t || 0));
@@ -17,7 +19,8 @@ export function CanvasVideoView({ id, duration = 0, start, posRef, onEnded, onFa
   const canvasRef = useRef(null);
   const engineRef = useRef(null);
 
-  const [status, setStatus] = useState('loading');
+  const [status, setStatus] = useState('downloading');
+  const [progress, setProgress] = useState(null);
   const [time, setTime] = useState(start || 0);
   const [scrub, setScrub] = useState(null);
   const [errMsg, setErrMsg] = useState(null);
@@ -31,26 +34,38 @@ export function CanvasVideoView({ id, duration = 0, start, posRef, onEnded, onFa
 
   useEffect(() => {
     setErrMsg(null);
-    setStatus('loading');
-    const engine = createCanvasPlayer({
-      videoId: id,
-      canvas: canvasRef.current,
-      startAt: start || 0,
-      onTime: (t) => {
-        posRef.current = t;
-        setTime(t);
-      },
-      onState: (s) => setStatus(s),
-      onEnded: () => onEnded?.(),
-      onLog: (m) => note(`canvas player ${id}: ${m}`),
-      onError: (e) => {
-        note(`canvas player ${id}: ${e?.name || 'Error'}: ${e?.message || e}`);
-        setStatus('error');
-        setErrMsg(e?.message || 'เล่นวิดีโอผ่าน Canvas ไม่ได้');
-      },
-    });
-    engineRef.current = engine;
+    setStatus('downloading');
+    setProgress(null);
+    let engine = null;
+    let cancelled = false;
+    const fail = (e) => {
+      note(`canvas player ${id}: ${e?.name || 'Error'}: ${e?.message || e}`);
+      setStatus('error');
+      setErrMsg(e?.message || 'เล่นวิดีโอผ่าน Canvas ไม่ได้');
+    };
+    const play = () => {
+      setStatus('loading');
+      engine = createCanvasPlayer({
+        videoId: id,
+        canvas: canvasRef.current,
+        startAt: posRef.current || start || 0,
+        onTime: (t) => {
+          posRef.current = t;
+          setTime(t);
+        },
+        onState: (st) => setStatus(st),
+        onEnded: () => onEnded?.(),
+        onLog: (m) => note(`canvas player ${id}: ${m}`),
+        onError: fail,
+      });
+      engineRef.current = engine;
+    };
+    // The server downloads the whole video first; playback starts when it has the file.
+    waitForDownload(api, id, { onProgress: setProgress, isCancelled: () => cancelled })
+      .then((ready) => { if (ready && !cancelled) play(); }, (e) => { if (!cancelled) fail(e); });
     return () => {
+      cancelled = true;
+      if (!engine) return;
       const t = engine.currentTime();
       if (typeof t === 'number' && t > 0) posRef.current = t;
       engine.destroy();
@@ -84,9 +99,20 @@ export function CanvasVideoView({ id, duration = 0, start, posRef, onEnded, onFa
     <div class="video video-stage" ref={stageRef}>
       <canvas ref={canvasRef} onClick={togglePlay} />
 
+      {status === 'downloading' && (
+        <div class="canvas-overlay">
+          <div class="spinner" />
+          <div>{downloadLabel(progress)}</div>
+          {progress?.state === 'downloading' && (
+            <div class="meter download-meter"><div style={{ width: `${progress.percent || 0}%` }} /></div>
+          )}
+        </div>
+      )}
+
       {status === 'loading' && (
         <div class="canvas-overlay">
           <div class="spinner" />
+          <div>กำลังโหลด…</div>
         </div>
       )}
 
