@@ -48,8 +48,10 @@ async function pool(items, limit, fn) {
   return results;
 }
 
-export function createYouTube({ cfg, store, google, fetch = globalThis.fetch }) {
+// "scope" is the profile id: what belongs to one account is cached apart from the others.
+export function createYouTube({ cfg, store, google, fetch = globalThis.fetch, scope = '', onVideo }) {
   const feedTtl = cfg.feedCacheMinutes * MIN;
+  const mine = (key) => `u:${scope}:${key}`;
 
   async function call(path, params, cost = 1) {
     if (store.quotaUsed() + cost > cfg.dailyQuota) {
@@ -76,7 +78,7 @@ export function createYouTube({ cfg, store, google, fetch = globalThis.fetch }) 
     return value;
   }
 
-  const fromVideo = (v) => ({
+  const fromVideo = (v) => (onVideo?.(v.id, v.snippet?.title), {
     id: v.id,
     title: v.snippet?.title || '',
     channelId: v.snippet?.channelId || '',
@@ -130,7 +132,14 @@ export function createYouTube({ cfg, store, google, fetch = globalThis.fetch }) 
   const api = {
     quota: () => ({ used: store.quotaUsed(), limit: cfg.dailyQuota }),
 
-    subscriptions: () => cached('subs', 6 * 60 * MIN, async () => {
+    // The signed-in account's own channel, used to name its profile.
+    async account() {
+      const r = await call('channels', { part: 'snippet', mine: 'true' });
+      const ch = r.items?.[0];
+      return ch ? { channelId: ch.id, name: ch.snippet.title, thumb: thumbOf(ch.snippet.thumbnails) } : null;
+    },
+
+    subscriptions: () => cached(mine('subs'), 6 * 60 * MIN, async () => {
       const out = [];
       let pageToken;
       for (let page = 0; page < 10; page++) {
@@ -150,7 +159,7 @@ export function createYouTube({ cfg, store, google, fetch = globalThis.fetch }) 
       return out;
     }),
 
-    home: () => cached('home', feedTtl, async () => {
+    home: () => cached(mine('home'), feedTtl, async () => {
       const subs = await api.subscriptions();
       const lists = await pool(subs, 8, (s) => channelRecent(s.channelId).catch(() => []));
       const recent = lists.flat()
@@ -176,14 +185,14 @@ export function createYouTube({ cfg, store, google, fetch = globalThis.fetch }) 
       };
     }),
 
-    playlists: () => cached('playlists', 60 * MIN, async () => {
+    playlists: () => cached(mine('playlists'), 60 * MIN, async () => {
       const r = await call('playlists', { part: 'snippet,contentDetails', mine: 'true', maxResults: 50 });
       return (r.items || []).map((p) => ({
         id: p.id, title: p.snippet.title, thumb: thumbOf(p.snippet.thumbnails), count: p.contentDetails?.itemCount ?? 0,
       }));
     }),
 
-    playlist: (playlistId, pageToken) => cached(`pl:${playlistId}:${pageToken || ''}`, feedTtl, async () => {
+    playlist: (playlistId, pageToken) => cached(mine(`pl:${playlistId}:${pageToken || ''}`), feedTtl, async () => {
       const r = await call('playlistItems', {
         part: 'snippet,contentDetails', playlistId, maxResults: 50, ...(pageToken ? { pageToken } : {}),
       });
@@ -193,7 +202,7 @@ export function createYouTube({ cfg, store, google, fetch = globalThis.fetch }) 
       };
     }),
 
-    liked: (pageToken) => cached(`liked:${pageToken || ''}`, feedTtl, async () => {
+    liked: (pageToken) => cached(mine(`liked:${pageToken || ''}`), feedTtl, async () => {
       const r = await call('videos', {
         part: 'snippet,contentDetails', myRating: 'like', maxResults: 50, ...(pageToken ? { pageToken } : {}),
       });

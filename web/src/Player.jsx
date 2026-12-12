@@ -3,7 +3,7 @@ import { api, getQueue } from './api.js';
 import { go } from './router.js';
 import { CanvasVideoView } from './CanvasVideoView.jsx';
 import { supportsWebCodecs } from './canvasEngine.js';
-import { note } from './log.js';
+import { note, reportPlayback } from './log.js';
 import { downloadLabel, fetchWhole, waitForDownload } from './download.js';
 
 let ytReady;
@@ -178,6 +178,11 @@ export function Player({ id, me }) {
     const i = q.findIndex((v) => v.id === id);
     if (i >= 0 && q[i + 1]) go(`/watch/${q[i + 1].id}`);
   };
+  const ended = () => {
+    endedRef.current = true;
+    reportPlayback({ id, event: 'end', mode: shown });
+    next();
+  };
 
   const switchMode = (m) => {
     if (m === mode) return;
@@ -185,7 +190,37 @@ export function Player({ id, me }) {
     setMode(m);
   };
 
-  const useCanvas = !video?.live && !useFallback && me?.videoStreamEnabled !== false && supportsWebCodecs();
+  // Why the picture isn't drawn by the canvas player, if it isn't.
+  const noCanvas = video?.live ? 'live stream'
+    : useFallback ? 'the canvas player failed'
+      : me?.videoStreamEnabled === false ? 'canvas player turned off in Settings'
+        : supportsWebCodecs() ? ''
+          : window.isSecureContext ? 'this browser has no WebCodecs' : 'not opened over https';
+  const useCanvas = !noCanvas;
+  const shown = mode === 'audio' ? 'audio' : useCanvas ? 'canvas' : 'youtube';
+
+  const durationRef = useRef(0);
+  durationRef.current = video.duration || 0;
+  const endedRef = useRef(false);
+
+  // Tells the server log what is playing, and every 30 seconds how far it got.
+  useEffect(() => {
+    endedRef.current = false;
+    const report = (event) => reportPlayback({
+      id, event, mode: shown, position: posRef.current, duration: durationRef.current, reason: shown === 'youtube' ? noCanvas : '',
+    });
+    report('start');
+    let last = posRef.current;
+    const timer = setInterval(() => {
+      if (endedRef.current) return;
+      report(Math.abs(posRef.current - last) < 1 ? 'waiting' : 'playing');
+      last = posRef.current;
+    }, 30_000);
+    return () => {
+      clearInterval(timer);
+      if (!endedRef.current) report('stop');
+    };
+  }, [id, shown]);
 
   return (
     <div class="player">
@@ -200,9 +235,9 @@ export function Player({ id, me }) {
       </div>
       {mode === 'video'
         ? (useCanvas
-          ? <CanvasVideoView key={`c-${id}`} id={id} duration={video.duration} start={start} posRef={posRef} onEnded={next} onFallback={() => { setStart(posRef.current); setUseFallback(true); }} />
-          : <IFrameVideoView key={`v-${id}`} id={id} start={start} posRef={posRef} onEnded={next} />)
-        : <AudioView key={`a-${id}`} video={video} start={start} posRef={posRef} onEnded={next} onNext={next} />}
+          ? <CanvasVideoView key={`c-${id}`} id={id} duration={video.duration} start={start} posRef={posRef} onEnded={ended} onFallback={() => { setStart(posRef.current); setUseFallback(true); }} />
+          : <IFrameVideoView key={`v-${id}`} id={id} start={start} posRef={posRef} onEnded={ended} />)
+        : <AudioView key={`a-${id}`} video={video} start={start} posRef={posRef} onEnded={ended} onNext={next} />}
       {mode === 'video' && <div class="video-info"><div class="audio-title">{video.title}</div><div class="muted">{video.channelTitle}</div></div>}
     </div>
   );

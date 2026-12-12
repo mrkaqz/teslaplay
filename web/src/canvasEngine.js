@@ -48,6 +48,9 @@ function extractAvcDescription(trackBox) {
 // Decode only a few frames ahead: hardware decoders stall when many frames are held open.
 export const wantsDecode = (decodedFrames, decoderQueue) => decodedFrames + decoderQueue < 12;
 
+// How much of the stream is handed to the decoder at a time.
+const FEED_BYTES = 32 * 1024;
+
 // Whether to stop downloading for now. A fragment from ffmpeg holds all of its video before
 // its audio, so this must never depend on the video backlog while audio is still short.
 export function shouldHoldDownload({ hasAudio, audioAheadSec, pendingVideo }) {
@@ -205,13 +208,12 @@ export function createCanvasPlayer({
         + `audio dropped ${(droppedAudioSamples / sampleRate).toFixed(1)}s`);
     }
 
-    if (
-      streamEnded &&
-      !endedFired &&
-      frameQueue.length === 0 &&
-      (!hasAudio || (pushedAudioSamples - samplesPlayed) <= 1024) &&
-      (!videoDecoder || videoDecoder.decodeQueueSize === 0)
-    ) {
+    // With sound, the end of the sound is the end: the picture runs slightly behind it, so the
+    // last few frames are never due and must not be waited for.
+    const played = hasAudio
+      ? pushedAudioSamples - samplesPlayed - droppedAudioSamples <= 1024
+      : frameQueue.length === 0;
+    if (streamEnded && !endedFired && played && (!videoDecoder || videoDecoder.decodeQueueSize === 0)) {
       endedFired = true;
       playing = false;
       onState?.('ended');
@@ -478,6 +480,7 @@ export function createCanvasPlayer({
       streaming = true;
       const reader = res.body.getReader();
       let offset = 0;
+      let unread = null; // the rest of the last network chunk
 
       while (!destroyed && myGen === generation) {
         pumpVideo();
@@ -488,10 +491,16 @@ export function createCanvasPlayer({
           await sleep(40);
           continue;
         }
-        const { done, value } = await reader.read();
-        if (done) break;
-        if (destroyed || myGen !== generation) break;
-        const buf = value.buffer.slice(value.byteOffset, value.byteOffset + value.byteLength);
+        if (!unread?.byteLength) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          unread = value;
+          continue;
+        }
+        // In small pieces: one network chunk of a low-bitrate video can hold more sound than the
+        // audio buffer, which would throw the start of it away.
+        const buf = unread.slice(0, FEED_BYTES).buffer;
+        unread = unread.subarray(FEED_BYTES);
         buf.fileStart = offset;
         offset += buf.byteLength;
         received = offset;

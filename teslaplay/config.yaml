@@ -1,7 +1,7 @@
 # Home Assistant add-on. The image is built from the Dockerfile in the repository root;
 # to release, raise "version" and add a line to CHANGELOG.md.
 name: TeslaPlay
-version: "1.0.0"
+version: "1.1.0"
 slug: teslaplay
 description: Your own YouTube account in the car browser, served from home
 url: https://github.com/mrkaqz/teslaplay

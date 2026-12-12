@@ -11,7 +11,7 @@ function setup(tokenReplies) {
     [(u) => u.endsWith('/token'), (u, init) => replies.shift()(formOf(init))],
     [(u) => u.endsWith('/revoke'), () => ({ status: 200, body: '' })],
   ]);
-  const g = createGoogle({ cfg: makeCfg(), store: s, fetch, now: c.now });
+  const g = createGoogle({ cfg: makeCfg(), store: s, fetch, now: c.now }).for('p1');
   return { c, s, fetch, g };
 }
 
@@ -33,7 +33,7 @@ describe('google device flow', () => {
     expect(await g.poll()).toEqual({ status: 'pending', interval: 10 });
     c.advance(10000);
     expect(await g.poll()).toEqual({ status: 'connected' });
-    expect(s.getSecret('google_token').refresh_token).toBe('rt');
+    expect(s.getSecret('google_token:p1').refresh_token).toBe('rt');
     expect(g.connected()).toBe(true);
     expect(await g.accessToken()).toBe('at');
   });
@@ -55,7 +55,7 @@ describe('google device flow', () => {
       (f) => { expect(f.grant_type).toBe('refresh_token'); expect(f.refresh_token).toBe('rt'); return { json: { access_token: 'at2', expires_in: 3600 } }; },
       () => ({ status: 400, json: { error: 'invalid_grant' } }),
     ]);
-    s.setSecret('google_token', { refresh_token: 'rt' });
+    s.setSecret('google_token:p1', { refresh_token: 'rt' });
     expect(await g.accessToken()).toBe('at2');
     expect(await g.accessToken()).toBe('at2'); // cached
     c.advance(3600 * 1000);
@@ -65,7 +65,7 @@ describe('google device flow', () => {
 
   it('sign out revokes and deletes the token', async () => {
     const { g, s, fetch } = setup([]);
-    s.setSecret('google_token', { refresh_token: 'rt' });
+    s.setSecret('google_token:p1', { refresh_token: 'rt' });
     await g.signOut();
     expect(g.connected()).toBe(false);
     const revoke = fetch.calls.find((x) => x.url.endsWith('/revoke'));

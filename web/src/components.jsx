@@ -25,7 +25,7 @@ export function ErrorBox({ error }) {
   return (
     <div class="error">
       <b>มีปัญหา:</b> {error.message}
-      {error.status === 401 && <div><a href="#/connect">เชื่อมต่อ Google อีกครั้ง</a></div>}
+      {error.status === 409 && <div><a href="#/connect">เชื่อมต่อ Google อีกครั้ง</a></div>}
     </div>
   );
 }

@@ -1,11 +1,11 @@
 import { render } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
 import './styles.css';
-import { api } from './api.js';
+import { api, setQueue } from './api.js';
 import { useRoute, go } from './router.js';
 import { Loading } from './components.jsx';
 import { Player } from './Player.jsx';
-import { Channel, Connect, Home, Liked, Login, Playlist, Playlists, Search, Settings, Setup, Subscriptions } from './pages.jsx';
+import { Avatar, Channel, Connect, Home, Liked, Login, Playlist, Playlists, Profiles, Search, Settings, Setup, Subscriptions } from './pages.jsx';
 
 const TABS = [
   ['/', 'หน้าแรก'],
@@ -18,6 +18,7 @@ const TABS = [
 function App() {
   const route = useRoute();
   const [me, setMe] = useState(undefined); // undefined = loading, null = need login
+  const [picked, setPicked] = useState(false); // asked again every time the app is opened
   const refresh = async () => {
     try {
       const setup = await api('setup');
@@ -38,8 +39,20 @@ function App() {
   if (me.error) return <div class="error">{me.error.message}</div>;
 
   const [first, second] = route.parts;
+  const signedIn = async () => { await refresh(); setPicked(true); setQueue([]); go('/'); };
+  if (first === 'connect') {
+    return <Connect key={second || ''} me={me} profile={second} onDone={signedIn} onCancel={me.profiles.length ? () => go('/') : null} />;
+  }
+  if (!picked && me.profiles.length > 1) {
+    return <Profiles me={me} onPick={async () => { await refresh(); setPicked(true); }} onAdd={() => { setPicked(true); go('/connect/new'); }} />;
+  }
   if (!me.google.connected && first !== 'settings') {
-    return <Connect me={me} onDone={() => { refresh(); go('/'); }} />;
+    return (
+      <>
+        {me.profiles.length > 1 && <div class="center"><button class="btn" onClick={() => setPicked(false)}>เปลี่ยนคนขับ</button></div>}
+        <Connect me={me} onDone={signedIn} />
+      </>
+    );
   }
 
   let page;
@@ -52,7 +65,6 @@ function App() {
     case 'liked': page = <Liked />; break;
     case 'search': page = <Search q={route.query.q} />; break;
     case 'settings': page = <Settings me={me} onChange={refresh} />; break;
-    case 'connect': page = <Connect me={me} onDone={() => { refresh(); go('/'); }} />; break;
     case 'watch': return <Player id={second} me={me} />;
     default: page = <div class="center muted">ไม่พบหน้านี้</div>;
   }
@@ -64,8 +76,13 @@ function App() {
         {TABS.map(([path, label]) => (
           <a key={path} href={`#${path}`} class={active === path ? 'active' : ''}>{label}</a>
         ))}
+        {me.profile && (
+          <button class="who" title="เปลี่ยนคนขับ" onClick={() => { setPicked(false); if (me.profiles.length < 2) go('/settings'); }}>
+            <Avatar profile={me.profile} /><span>{me.profile.name}</span>
+          </button>
+        )}
       </nav>
-      <main>{page}</main>
+      <main key={me.profile?.id}>{page}</main>
     </>
   );
 }

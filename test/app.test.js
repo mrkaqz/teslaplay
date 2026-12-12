@@ -77,7 +77,7 @@ describe('http app', () => {
     const { app, login } = await setup();
     const headers = await login();
     const r = await app.inject({ url: '/api/home', headers });
-    expect(r.statusCode).toBe(401);
+    expect(r.statusCode).toBe(409); // not 401, which would send the app back to its login screen
     expect(r.json().error).toMatch(/not connected/);
   });
 });

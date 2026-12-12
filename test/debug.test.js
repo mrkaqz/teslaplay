@@ -55,6 +55,26 @@ describe('debug log', () => {
     expect(out).toContain('23:15:00');
   });
 
+  it('prints what is playing, by title and driver, to the container log', async () => {
+    const printed = [];
+    const s = store();
+    s.cacheSet(`v:BBBBBBBBBBB`, { title: 'Cats' }, 60_000);
+    const app = await buildApp({ cfg: makeCfg(), store: s, logger: false, debug: createDebugLog({ echo: (l) => printed.push(l) }) });
+    const post = (url, payload, headers) => app.inject({ method: 'POST', url, payload, headers });
+    const report = { id: 'BBBBBBBBBBB', event: 'start', mode: 'youtube', position: 0, duration: 253, reason: 'not opened over https' };
+    expect((await post('/api/playback', report)).statusCode).toBe(401);
+    const login = await post('/api/login', { password: 'pw-123' });
+    const headers = { cookie: `tp_session=${login.cookies[0].value}` };
+    await post('/api/playback', report, headers);
+    await post('/api/playback', { ...report, event: 'playing', position: 61 }, headers);
+    await post('/api/client-log', { message: 'canvas player: playback started\nsecond line' }, headers);
+    expect((await post('/api/playback', { ...report, event: 'toString' }, headers)).statusCode).toBe(400);
+    expect(printed[0]).toContain('someone: opened "Cats" (BBBBBBBBBBB) in the YouTube player (not opened over https), at 0:00 of 4:13');
+    expect(printed[1]).toContain('playing "Cats" (BBBBBBBBBBB): 1:01 of 4:13');
+    expect(printed[2]).toContain('browser: canvas player: playback started second line');
+    expect(printed).toHaveLength(3);
+  });
+
   it('is only readable when logged in, and records a failed stream', async () => {
     const c = clock();
     const app = await buildApp({

@@ -6,9 +6,11 @@ import { join } from 'node:path';
 
 const PROGRESS = 'download:TP|%(info.vcodec)s|%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.total_bytes_estimate)s';
 const MAX_RUNNING = 2;
+const mb = (bytes) => (bytes / 1e6).toFixed(1);
 
 export function createDownloads({
   dir, format, audioFormat = 'bestaudio', ytDlpPath = 'yt-dlp', maxBytes = 5 * 1024 ** 3, spawn = nodeSpawn, log = () => {}, now = () => Date.now(),
+  label = (id) => id,
 }) {
   const jobs = new Map(); // key -> { state, stage, percent, bytes, error, proc }
   let prepared = false;
@@ -42,8 +44,24 @@ export function createDownloads({
     // The newest file is always kept, even if it is bigger than the limit by itself.
     files.forEach((f, i) => {
       total += f.size;
-      if (i > 0 && total > maxBytes) rmSync(f.path, { force: true });
+      if (i > 0 && total > maxBytes) {
+        rmSync(f.path, { force: true });
+        const [, id, ext] = /([^\\/]+)\.(media|audio)$/.exec(f.path);
+        log(`cache full: removed ${ext === 'audio' ? 'audio' : 'video'} of ${label(id)} (${mb(f.size)} MB)`);
+      }
     });
+  }
+
+  // A line every 10%, or every 10 seconds when YouTube doesn't say how big the file is.
+  function progress(job, total) {
+    if (job.stage !== job.logStage) Object.assign(job, { logStage: job.stage, logPercent: 0, logAt: now(), stageAt: now() });
+    const due = total ? job.percent >= job.logPercent + 10 : now() - job.logAt >= 10_000;
+    if (!due) return;
+    job.logPercent = job.percent - (job.percent % 10);
+    job.logAt = now();
+    const seconds = (now() - job.stageAt) / 1000;
+    const speed = seconds >= 1 ? `, ${mb(job.bytes / seconds)} MB/s` : '';
+    log(`downloading ${job.stage} of ${label(job.id)}: ${total ? `${job.percent}% (${mb(job.bytes)} of ${mb(total)} MB` : `${mb(job.bytes)} MB (size unknown`}${speed})`);
   }
 
   const view = (job) => ({ state: job.state, stage: job.stage, percent: job.percent, bytes: job.bytes, error: job.error });
@@ -55,7 +73,11 @@ export function createDownloads({
   }
 
   function start(id, kind = 'video') {
-    if (file(id, kind)) return { state: 'ready', percent: 100 };
+    const saved = file(id, kind);
+    if (saved) {
+      log(`${kind} of ${label(id)} is already downloaded (${mb(statSync(saved).size)} MB)`);
+      return { state: 'ready', percent: 100 };
+    }
     const key = keyFor(id, kind);
     const old = jobs.get(key);
     if (old && old.state !== 'error') return view(old);
@@ -68,10 +90,10 @@ export function createDownloads({
     const part = partFor(key);
     rmSync(part, { recursive: true, force: true });
     mkdirSync(part, { recursive: true });
-    const job = { state: 'downloading', stage: kind, percent: 0, bytes: 0, error: null, proc: null };
+    const job = { id, kind, state: 'downloading', stage: kind, percent: 0, bytes: 0, error: null, proc: null };
     jobs.set(key, job);
     const startedAt = now();
-    log(`download ${key} started`);
+    log(`download started: ${kind} of ${label(id)}`);
 
     const proc = spawn(ytDlpPath, [
       '-f', kind === 'audio' ? audioFormat : format, '--merge-output-format', 'mkv', '--no-playlist', '--no-mtime', '--js-runtimes', 'node',
@@ -93,8 +115,10 @@ export function createDownloads({
           job.stage = vcodec === 'none' ? 'audio' : 'video';
           job.bytes = Number(done) || 0;
           job.percent = size ? Math.min(100, Math.floor((job.bytes / size) * 100)) : 0;
+          progress(job, size);
         } else if (line.startsWith('[Merger]')) {
           job.state = 'merging';
+          log(`merging picture and sound of ${label(id)}`);
         }
       }
     };
@@ -113,7 +137,7 @@ export function createDownloads({
       job.state = 'error';
       job.error = message;
       rmSync(part, { recursive: true, force: true });
-      log(`download ${key} failed: ${message}`);
+      log(`download failed: ${kind} of ${label(id)}: ${message}`);
     };
     proc.on('error', (err) => fail(err.message));
     proc.on('close', (code) => {
@@ -121,7 +145,7 @@ export function createDownloads({
       if (code !== 0) return fail(lastError || `yt-dlp exited with code ${code}`);
       try {
         const files = readdirSync(part).map((n) => ({ name: n, path: join(part, n), size: statSync(join(part, n)).size }));
-        log(`download ${key} files: ${files.map((f) => `${f.name} ${(f.size / 1e6).toFixed(1)}MB`).join(', ')}`);
+        if (files.length > 1) log(`download of ${label(id)} left: ${files.map((f) => `${f.name} ${mb(f.size)}MB`).join(', ')}`);
         // Separate video and audio files left behind mean they were never merged:
         // keeping only the biggest would play without sound.
         if (files.length > 1) return fail('video and audio were not merged');
@@ -131,7 +155,7 @@ export function createDownloads({
         file(id, kind);
         rmSync(part, { recursive: true, force: true });
         jobs.delete(key);
-        log(`download ${key} finished: ${(biggest.size / 1e6).toFixed(1)} MB in ${((now() - startedAt) / 1000).toFixed(0)}s`);
+        log(`download finished: ${kind} of ${label(id)}, ${mb(biggest.size)} MB in ${((now() - startedAt) / 1000).toFixed(0)}s`);
         prune();
       } catch (e) {
         fail(e.message);
@@ -144,7 +168,7 @@ export function createDownloads({
     jobs.delete(key);
     try { job.proc?.kill('SIGKILL'); } catch { /* already gone */ }
     rmSync(partFor(key), { recursive: true, force: true });
-    log(`download ${key} cancelled`);
+    log(`download cancelled: ${job.kind} of ${label(job.id)}`);
   }
 
   const stop = () => { for (const [key, job] of jobs) if (job.state !== 'error') cancel(key, job); };

@@ -17,7 +17,8 @@ setInterval(() => store.purge(), 60 * 60_000).unref();
 if (applyPasswordReset(store, cfg.resetPassword)) console.log('Password cleared by the reset_password option: open the app to set a new one.');
 
 const here = dirname(fileURLToPath(import.meta.url));
-const debug = createDebugLog();
+const debug = createDebugLog({ echo: (line) => console.log(line) });
+debug.add(`TeslaPlay ${process.env.APP_VERSION || 'dev'} starting, video cache ${cfg.videoCacheMb} MB`);
 for (const [name, bin, args] of [['yt-dlp', cfg.ytDlpPath, ['--version']], ['ffmpeg', cfg.ffmpegPath, ['-version']]]) {
   execFile(bin, args, { timeout: 30_000 }, (err, stdout) => {
     debug.add(`${name}: ${err ? `not usable (${err.message})` : stdout.split('\n')[0].trim()}`);
@@ -30,3 +31,4 @@ process.on('SIGTERM', stop);
 process.on('SIGINT', stop);
 
 await app.listen({ port: cfg.port, host: cfg.host });
+debug.add(`listening on port ${cfg.port}`);

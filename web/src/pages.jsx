@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { api } from './api.js';
+import { api, setQueue } from './api.js';
 import { go } from './router.js';
 import { clientLog } from './log.js';
 import { ErrorBox, Loading, PagedVideos, VideoGrid, useApi } from './components.jsx';
@@ -36,7 +36,7 @@ const GoogleHelp = ({ open }) => (
       <li><b>สร้างโปรเจกต์</b>: เปิด <Ext href="https://console.cloud.google.com/projectcreate">console.cloud.google.com/projectcreate</Ext> ตั้งชื่ออะไรก็ได้ เช่น TeslaPlay แล้วกด <b>Create</b> จากนั้นตรวจว่าแถบบนสุดเลือกโปรเจกต์นี้อยู่</li>
       <li><b>เปิด API</b>: ไปที่ <Ext href="https://console.cloud.google.com/apis/library/youtube.googleapis.com">YouTube Data API v3</Ext> แล้วกด <b>Enable</b></li>
       <li><b>ตั้งค่าหน้าขออนุญาต</b>: ไปที่ <Ext href="https://console.cloud.google.com/auth/overview">Google Auth Platform</Ext> กด <b>Get started</b> ใส่ชื่อแอปและอีเมลของคุณ เลือก Audience เป็น <b>External</b> แล้วกด <b>Create</b></li>
-      <li><b>เพิ่มตัวเองเป็นผู้ทดสอบ</b>: ที่หน้า <Ext href="https://console.cloud.google.com/auth/audience">Audience</Ext> ใต้ Test users กด <b>Add users</b> แล้วใส่อีเมล Google ที่จะใช้ดู YouTube</li>
+      <li><b>เพิ่มตัวเองเป็นผู้ทดสอบ</b>: ที่หน้า <Ext href="https://console.cloud.google.com/auth/audience">Audience</Ext> ใต้ Test users กด <b>Add users</b> แล้วใส่อีเมล Google ของ<b>คนขับทุกคน</b>ที่จะใช้แอป (เพิ่มทีหลังได้)</li>
       <li><b>สร้าง Client</b>: ที่หน้า <Ext href="https://console.cloud.google.com/auth/clients">Clients</Ext> กด <b>Create client</b> เลือก Application type เป็น <b>TVs and Limited Input devices</b> (ต้องเป็นชนิดนี้เท่านั้น) แล้วกด <b>Create</b></li>
       <li><b>คัดลอก Client ID และ Client secret</b> มาวางในช่องของ TeslaPlay ให้คัดลอกทันที เพราะ Google อาจไม่แสดง secret ซ้ำ (ถ้าหายให้สร้าง secret ใหม่)</li>
       <li>บันทึกแล้วกด <b>เริ่มเชื่อมต่อ</b> สแกน QR ด้วยมือถือ หากเห็นคำเตือน “Google hasn't verified this app” ให้กด <b>Continue</b> (เป็นแอปของคุณเอง)</li>
@@ -173,7 +173,79 @@ function DebugLog() {
   );
 }
 
-export function Connect({ me, onDone }) {
+export const Avatar = ({ profile }) => (profile?.thumb
+  ? <img class="avatar" src={profile.thumb} alt="" referrerpolicy="no-referrer" />
+  : <span class="avatar">{(profile?.name || '?').slice(0, 1)}</span>);
+
+export async function pickProfile(id) {
+  await api(`profiles/${id}/select`, { method: 'POST' });
+  setQueue([]); // the queue holds the previous driver's videos
+}
+
+export function Profiles({ me, onPick, onAdd }) {
+  const [err, setErr] = useState(null);
+  const pick = (id) => pickProfile(id).then(onPick, setErr);
+  return (
+    <div class="panel drivers">
+      <h1>ใครกำลังขับ?</h1>
+      <div class="driver-grid">
+        {me.profiles.map((p) => (
+          <button class="driver" key={p.id} onClick={() => pick(p.id)}>
+            <Avatar profile={p} />
+            <span>{p.name}</span>
+          </button>
+        ))}
+        <button class="driver" onClick={onAdd}><span class="avatar">+</span><span>เพิ่มคนขับ</span></button>
+      </div>
+      <ErrorBox error={err} />
+    </div>
+  );
+}
+
+function DriverList({ me, onChange }) {
+  const [editing, setEditing] = useState(null); // { id, name }
+  const [err, setErr] = useState(null);
+  const run = async (action) => {
+    setErr(null);
+    try { await action(); setEditing(null); onChange(); } catch (e) { setErr(e); }
+  };
+  const rename = (e) => {
+    e.preventDefault();
+    run(() => api(`profiles/${editing.id}`, { method: 'PATCH', body: { name: editing.name } }));
+  };
+  const remove = (p) => {
+    if (!confirm(`ลบ “${p.name}” ออกจากแอป? (การเชื่อมต่อ Google ของคนนี้จะถูกเพิกถอน)`)) return;
+    run(() => api(`profiles/${p.id}`, { method: 'DELETE' }));
+  };
+  return (
+    <>
+      <h2>คนขับ</h2>
+      {me.profiles.map((p) => (
+        <div class="driver-row" key={p.id}>
+          <Avatar profile={p} />
+          {editing?.id === p.id ? (
+            <form onSubmit={rename}>
+              <input value={editing.name} maxLength={40} onInput={(e) => setEditing({ id: p.id, name: e.currentTarget.value })} autofocus />
+              <button class="btn" disabled={!editing.name.trim()}>บันทึก</button>
+            </form>
+          ) : (
+            <>
+              <span class="driver-name">{p.name}{p.id === me.profile?.id && ' ✓'}{!p.connected && <span class="muted small"> (ต้องเชื่อมต่อใหม่)</span>}</span>
+              <button class="btn" onClick={() => setEditing({ id: p.id, name: p.name })}>เปลี่ยนชื่อ</button>
+              <button class="btn" onClick={() => go(`/connect/${p.id}`)}>เชื่อมต่อใหม่</button>
+              <button class="btn" onClick={() => remove(p)}>ลบ</button>
+            </>
+          )}
+        </div>
+      ))}
+      <button class="btn big" onClick={() => go('/connect/new')}>เพิ่มคนขับ</button>
+      <ErrorBox error={err} />
+    </>
+  );
+}
+
+// "profile": a driver's id, "new" for another driver, or nothing for the current one.
+export function Connect({ me, profile, onDone, onCancel }) {
   const [dev, setDev] = useState(null);
   const [status, setStatus] = useState('idle');
   const [err, setErr] = useState(null);
@@ -182,7 +254,7 @@ export function Connect({ me, onDone }) {
   const start = async () => {
     setErr(null); setStatus('starting');
     try {
-      const d = await api('google/device', { method: 'POST' });
+      const d = await api('google/device', { method: 'POST', body: { profile } });
       setDev(d); setStatus('pending');
     } catch (e) { setErr(e); setStatus('idle'); }
   };
@@ -192,7 +264,7 @@ export function Connect({ me, onDone }) {
     let wait = dev.interval * 1000;
     const tick = async () => {
       try {
-        const r = await api('google/poll', { method: 'POST' });
+        const r = await api('google/poll', { method: 'POST', body: { profile: dev.profile } });
         if (r.status === 'connected') { setStatus('connected'); onDone(); return; }
         if (r.status === 'pending') { wait = (r.interval || dev.interval) * 1000; timer.current = setTimeout(tick, wait); return; }
         setStatus(r.status);
@@ -213,7 +285,7 @@ export function Connect({ me, onDone }) {
   }
   return (
     <div class="panel connect">
-      <h1>เชื่อมต่อบัญชี YouTube</h1>
+      <h1>{profile === 'new' ? 'เพิ่มคนขับ: ' : ''}เชื่อมต่อบัญชี YouTube</h1>
       {status === 'pending' && dev ? (
         <div class="connect-body">
           <div class="qr" dangerouslySetInnerHTML={{ __html: dev.qrSvg }} />
@@ -236,6 +308,7 @@ export function Connect({ me, onDone }) {
           <button class="btn primary big" onClick={start} disabled={status === 'starting'}>เริ่มเชื่อมต่อ</button>
         </>
       )}
+      {onCancel && <button class="btn big" onClick={onCancel}>ยกเลิก</button>}
       <ErrorBox error={err} />
     </div>
   );
@@ -327,24 +400,16 @@ export function Search({ q }) {
 }
 
 export function Settings({ me, onChange }) {
-  const signOut = async () => {
-    if (!confirm('ยกเลิกการเชื่อมต่อบัญชี Google? (token จะถูกเพิกถอนและลบออก)')) return;
-    await api('google/signout', { method: 'POST' });
-    onChange();
-  };
   const logout = async () => { await api('logout', { method: 'POST' }); onChange(); };
   const pct = Math.round((me.quota.used / me.quota.limit) * 100);
   return (
     <div class="panel narrow">
       <h1>ตั้งค่า</h1>
-      <p>บัญชี Google: {me.google.connected ? 'เชื่อมต่อแล้ว ✅' : 'ยังไม่เชื่อมต่อ'}</p>
+      <DriverList me={me} onChange={onChange} />
       <p>โควตา YouTube API วันนี้: {me.quota.used.toLocaleString()} / {me.quota.limit.toLocaleString()} ({pct}%)</p>
       <div class="meter"><div style={{ width: `${Math.min(100, pct)}%` }} /></div>
       <SettingsForm onChange={onChange} />
       <DebugLog />
-      {me.google.connected
-        ? <button class="btn big" onClick={signOut}>ยกเลิกการเชื่อมต่อ Google</button>
-        : <button class="btn primary big" onClick={() => go('/connect')}>เชื่อมต่อ Google</button>}
       <button class="btn big" onClick={logout}>ออกจากระบบแอป</button>
     </div>
   );

@@ -1,9 +1,20 @@
-// Errors seen in this browser, added to the debug log copied from the Settings page.
+// What happens in this browser. Kept for the debug log on the Settings page, and sent to the
+// server so it also shows in the container log.
 const lines = [];
+
+// Plain fetch: a failed report must never disturb the app.
+const send = (path, body) => {
+  fetch(`/api/${path}`, {
+    method: 'POST', credentials: 'same-origin', keepalive: true,
+    headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+  }).catch(() => {});
+};
+export const reportPlayback = (report) => send('playback', report);
 
 export function note(message) {
   lines.push(`${new Date().toISOString()} ${String(message).slice(0, 300)}`);
   if (lines.length > 50) lines.shift();
+  send('client-log', { message: String(message).slice(0, 300) });
 }
 
 window.addEventListener('error', (e) => note(`window error: ${e.message}`));

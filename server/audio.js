@@ -12,7 +12,7 @@ export function ytDlpResolver(opts) {
   return async (id) => (await resolve(id))[0];
 }
 
-export function createAudio({ resolve, fetch = globalThis.fetch, now = () => Date.now(), log = () => {} }) {
+export function createAudio({ resolve, fetch = globalThis.fetch, now = () => Date.now(), log = () => {}, label = (id) => id }) {
   const cache = new Map(); // id -> { url, exp }
   const inflight = new Map();
 
@@ -46,12 +46,11 @@ export function createAudio({ resolve, fetch = globalThis.fetch, now = () => Dat
         res = await upstream(id, range, false);
         if (res.status === 403 || res.status === 410) res = await upstream(id, range, true);
       } catch (e) {
-        request.log.warn({ err: e.message, id }, 'audio resolve failed');
-        log(`audio ${id} failed: ${e.message}`);
+        log(`audio ${label(id)} failed: ${e.message}`);
         return reply.code(502).send({ error: 'could not get audio for this video' });
       }
       if (!res.ok && res.status !== 206) {
-        log(`audio ${id} refused by YouTube: ${res.status}`);
+        log(`audio ${label(id)} refused by YouTube: ${res.status}`);
         return reply.code(502).send({ error: `audio upstream ${res.status}` });
       }
       reply.code(res.status);

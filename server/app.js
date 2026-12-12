@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { createAuth } from './auth.js';
 import { createSettings, MIN_PASSWORD } from './settings.js';
 import { createGoogle, GoogleError } from './google.js';
+import { createProfiles, newProfileId, tokenKey, PROFILE_ID_RE } from './profiles.js';
 import { createYouTube, ID_RE, CHANNEL_RE, LIST_RE } from './youtube.js';
 import { createAudio, ytDlpResolver, AUDIO_FORMAT } from './audio.js';
 import { sendMedia } from './sendmedia.js';
@@ -18,16 +19,40 @@ import { createDebugLog } from './debuglog.js';
 // deps lets tests swap in fakes: { store, fetch, audioResolve, videoResolve, spawnFfmpeg, now, staticDir }
 export async function buildApp({ cfg, store, fetch = globalThis.fetch, audioResolve, videoResolve, spawnFfmpeg, spawnYtDlp, now, staticDir, logger = true, debug = createDebugLog() }) {
   const log = (message) => debug.add(message);
-  const app = Fastify({ logger, trustProxy: true });
+  // No line per request: the app polls every second and it would bury what matters.
+  const app = Fastify({ logger: logger && { level: 'warn' }, trustProxy: true });
+
+  // Titles seen in YouTube lists, so the log can say what is downloading or playing.
+  const titles = new Map();
+  const remember = (id, title) => {
+    if (!title) return;
+    titles.delete(id);
+    titles.set(id, title);
+    if (titles.size > 2000) titles.delete(titles.keys().next().value);
+  };
+  const label = (id) => {
+    const title = titles.get(id) || store.cacheGet(`v:${id}`)?.title;
+    return title ? `"${title.slice(0, 80)}" (${id})` : id;
+  };
   const settings = createSettings({ cfg, store });
   const auth = createAuth({ store, cfg, settings, now });
   const google = createGoogle({ cfg, store, fetch, now });
-  const yt = createYouTube({ cfg, store, google, fetch });
+  const profiles = createProfiles({ store });
+  const adding = new Set(); // ids of drivers who are signing in and have no profile yet
+
+  // Which driver this device picked; the first one until it picks.
+  const PROFILE_COOKIE = 'tp_profile';
+  const currentId = (req) => (profiles.get(req.cookies?.[PROFILE_COOKIE]) || profiles.list()[0])?.id || null;
+  const selectProfile = (req, reply, id) => reply.setCookie(PROFILE_COOKIE, id, {
+    path: '/', httpOnly: true, sameSite: 'lax', maxAge: 365 * 86400, secure: cfg.cookieSecure ?? req.protocol === 'https',
+  });
+  const ytFor = (id) => createYouTube({ cfg, store, google: google.for(id), fetch, scope: id || '', onVideo: remember });
   const audio = createAudio({
     resolve: audioResolve || ytDlpResolver({ ytDlpPath: cfg.ytDlpPath, log }),
     fetch,
     now,
     log,
+    label,
   });
   const downloads = createDownloads({
     dir: join(cfg.dataDir || './data', 'videos'),
@@ -38,6 +63,7 @@ export async function buildApp({ cfg, store, fetch = globalThis.fetch, audioReso
     spawn: spawnYtDlp,
     log,
     now,
+    label,
   });
   const stream = createVideoStream({
     localFile: downloads.file,
@@ -46,6 +72,7 @@ export async function buildApp({ cfg, store, fetch = globalThis.fetch, audioReso
     ffmpegPath: cfg.ffmpegPath,
     now,
     log,
+    label,
   });
 
   app.addHook('onClose', async () => downloads.stop());
@@ -60,7 +87,8 @@ export async function buildApp({ cfg, store, fetch = globalThis.fetch, audioReso
 
   app.setErrorHandler((err, req, reply) => {
     log(`${req.method} ${req.url.split('?')[0]} error: ${err.message}`);
-    if (err instanceof GoogleError) return reply.code(err.status).send({ error: err.message });
+    // Not 401: that would mean the app password session ended, not the Google sign-in.
+    if (err instanceof GoogleError) return reply.code(err.status === 401 ? 409 : err.status).send({ error: err.message });
     if (err.statusCode === 429) return reply.code(429).send({ error: 'Too many attempts, wait a moment' });
     req.log.error(err);
     return reply.code(err.statusCode || 500).send({ error: err.statusCode ? err.message : 'server error' });
@@ -72,7 +100,10 @@ export async function buildApp({ cfg, store, fetch = globalThis.fetch, audioReso
   app.post('/api/login', {
     config: { rateLimit: { max: 10, timeWindow: '15 minutes' } },
   }, async (req, reply) => {
-    if (!auth.checkPassword(req.body?.password)) return reply.code(401).send({ error: 'Wrong password' });
+    if (!auth.checkPassword(req.body?.password)) {
+      log('login refused: wrong app password');
+      return reply.code(401).send({ error: 'Wrong password' });
+    }
     auth.login(req, reply);
     return { ok: true };
   });
@@ -111,17 +142,84 @@ export async function buildApp({ cfg, store, fetch = globalThis.fetch, audioReso
     if (!auth.isAuthed(req)) return reply.code(401).send({ error: 'Log in first' });
   });
 
-  app.get('/api/me', async () => ({
-    google: { configured: google.configured(), connected: google.connected() },
-    quota: yt.quota(),
-    audioEnabled: cfg.audioEnabled,
-    videoStreamEnabled: cfg.videoStreamEnabled,
+  // Fills in a profile's name and picture from its YouTube account, once.
+  async function nameProfile(id) {
+    try {
+      const account = await ytFor(id).account();
+      if (account) profiles.update(id, { ...account, named: true });
+    } catch (e) { log(`could not read the account name: ${e.message}`); }
+  }
+
+  app.get('/api/me', async (req) => {
+    for (const p of profiles.list()) if (!p.named && google.for(p.id).connected()) await nameProfile(p.id);
+    const id = currentId(req);
+    const list = profiles.list().map((p) => ({ id: p.id, name: p.name, thumb: p.thumb, connected: google.for(p.id).connected() }));
+    return {
+      google: { configured: google.configured(), connected: !!id && google.for(id).connected() },
+      profile: list.find((p) => p.id === id) || null,
+      profiles: list,
+      quota: ytFor(id).quota(),
+      audioEnabled: cfg.audioEnabled,
+      videoStreamEnabled: cfg.videoStreamEnabled,
+    };
+  });
+
+  // ---- drivers ----
+  const driver = (action) => async (req, reply) => {
+    const profile = profiles.get(req.params.id);
+    return profile ? action(profile, req, reply) : reply.code(404).send({ error: 'no such driver' });
+  };
+  app.post('/api/profiles/:id/select', driver((p, req, reply) => {
+    selectProfile(req, reply, p.id);
+    log(`driver: ${p.name}`);
+    return { ok: true };
   }));
+  app.patch('/api/profiles/:id', driver((p, req, reply) => {
+    const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
+    if (!name || name.length > 40) return reply.code(400).send({ error: 'bad name' });
+    profiles.update(p.id, { name, named: true });
+    return { ok: true };
+  }));
+  app.delete('/api/profiles/:id', driver(async (p) => {
+    await google.for(p.id).signOut();
+    profiles.remove(p.id);
+    log(`driver removed: ${p.name}`);
+    return { ok: true };
+  }));
+
+  // ---- what the player is doing, reported by the browser ----
+  const PLAYERS = { canvas: 'canvas player', youtube: 'YouTube player', audio: 'audio only' };
+  const clock = (sec) => {
+    const s = Math.max(0, Math.floor(Number(sec) || 0));
+    const two = (n) => String(n).padStart(2, '0');
+    return s >= 3600 ? `${Math.floor(s / 3600)}:${two(Math.floor(s / 60) % 60)}:${two(s % 60)}` : `${Math.floor(s / 60)}:${two(s % 60)}`;
+  };
+  app.post('/api/playback', { config: { rateLimit: { max: 120, timeWindow: '1 minute' } } }, async (req, reply) => {
+    const { id, event, mode, position, duration, reason } = req.body || {};
+    if (!ID_RE.test(id || '') || !Object.hasOwn(PLAYERS, mode)) return reply.code(400).send({ error: 'bad playback report' });
+    const who = profiles.get(currentId(req))?.name || 'someone';
+    const at = `${clock(position)}${Number(duration) > 0 ? ` of ${clock(duration)}` : ''}`;
+    const why = typeof reason === 'string' && reason ? ` (${reason.slice(0, 100)})` : '';
+    const line = {
+      start: `opened ${label(id)} in the ${PLAYERS[mode]}${why}, at ${at}`,
+      playing: `playing ${label(id)}: ${at}`,
+      waiting: `${label(id)} is not moving at ${at}: downloading, paused, buffering or stuck`,
+      end: `finished ${label(id)}`,
+      stop: `closed ${label(id)} at ${at}`,
+    };
+    if (!Object.hasOwn(line, event)) return reply.code(400).send({ error: 'bad playback report' });
+    log(`${who}: ${line[event]}`);
+    return { ok: true };
+  });
+  app.post('/api/client-log', { config: { rateLimit: { max: 60, timeWindow: '1 minute' } } }, async (req) => {
+    if (typeof req.body?.message === 'string') log(`browser: ${req.body.message.slice(0, 300)}`);
+    return { ok: true };
+  });
 
   app.get('/api/debug', async () => ({
     text: [
       `TeslaPlay ${process.env.APP_VERSION || 'dev'}, node ${process.version}, ${process.platform} ${process.arch}`,
-      `canvas video ${cfg.videoStreamEnabled ? 'on' : 'off'}, audio mode ${cfg.audioEnabled ? 'on' : 'off'}, Google ${google.connected() ? 'connected' : 'not connected'}`,
+      `canvas video ${cfg.videoStreamEnabled ? 'on' : 'off'}, audio mode ${cfg.audioEnabled ? 'on' : 'off'}, ${profiles.list().length} driver(s), ${profiles.list().filter((p) => google.for(p.id).connected()).length} signed in`,
       debug.text(),
     ].join('\n'),
   }));
@@ -143,7 +241,7 @@ export async function buildApp({ cfg, store, fetch = globalThis.fetch, audioReso
     }
     // A Google token belongs to the client that created it.
     const newClient = patch.googleClientId && !settings.locked.googleClientId && patch.googleClientId !== cfg.googleClientId;
-    if (newClient) await google.signOut();
+    if (newClient) for (const p of profiles.list()) await google.for(p.id).signOut();
     settings.save(patch);
     if (patch.password) {
       store.sessionClear();
@@ -153,34 +251,81 @@ export async function buildApp({ cfg, store, fetch = globalThis.fetch, audioReso
   });
 
   // ---- Google sign-in ----
+  // "profile" in the body: an existing driver's id, "new" for another driver, or nothing for the current one.
   app.post('/api/google/device', async (req, reply) => {
     if (!google.configured()) return reply.code(400).send({ error: 'Google client ID / secret not set, add them in Settings' });
-    const d = await google.startDevice();
+    const wanted = req.body?.profile;
+    let id = wanted === 'new' ? null : (wanted || currentId(req));
+    if (id && !profiles.get(id)) return reply.code(404).send({ error: 'no such driver' });
+    if (!id) {
+      id = newProfileId();
+      adding.add(id);
+      if (adding.size > 20) adding.delete(adding.values().next().value);
+    }
+    const d = await google.for(id).startDevice();
     const qrSvg = await QRCode.toString(d.verificationUrl, { type: 'svg', margin: 1, color: { dark: '#000', light: '#fff' } });
-    return { ...d, qrSvg };
+    return { ...d, qrSvg, profile: id };
   });
-  app.post('/api/google/poll', async () => google.poll());
-  app.post('/api/google/signout', async () => { await google.signOut(); return { ok: true }; });
+
+  app.post('/api/google/poll', async (req, reply) => {
+    const id = req.body?.profile || currentId(req);
+    if (!PROFILE_ID_RE.test(id || '') || !(profiles.get(id) || adding.has(id))) return { status: 'idle' };
+    const result = await google.for(id).poll();
+    if (result.status !== 'connected') return result;
+    let selected = id;
+    if (adding.delete(id)) {
+      let account = null;
+      try { account = await ytFor(id).account(); } catch (e) { log(`could not read the account name: ${e.message}`); }
+      const same = account && profiles.list().find((p) => p.channelId === account.channelId);
+      if (same) {
+        // This driver already has a profile: give it the new sign-in.
+        store.setSecret(tokenKey(same.id), store.getSecret(tokenKey(id)));
+        store.deleteSecret(tokenKey(id));
+        store.cacheDeletePrefix(`u:${id}:`);
+        selected = same.id;
+      } else {
+        profiles.add({ id, name: `คนขับ ${profiles.list().length + 1}`, thumb: '', channelId: '', named: false, ...(account && { ...account, named: true }) });
+      }
+    } else {
+      // Reconnected: it may be a different account, so drop what was cached and read the account again.
+      store.cacheDeletePrefix(`u:${id}:`);
+      try {
+        const account = await ytFor(id).account();
+        const renamed = account && account.channelId !== profiles.get(id).channelId;
+        if (renamed) profiles.update(id, { ...account, named: true });
+      } catch (e) { log(`could not read the account name: ${e.message}`); }
+    }
+    selectProfile(req, reply, selected);
+    log(`Google sign-in connected for ${profiles.get(selected).name}`);
+    return { status: 'connected' };
+  });
+
+  app.post('/api/google/signout', async (req) => {
+    const id = req.body?.profile || currentId(req);
+    if (profiles.get(id)) await google.for(id).signOut();
+    return { ok: true };
+  });
 
   // ---- YouTube ----
+  const yt = (req) => ytFor(currentId(req));
   const page = (q) => (typeof q.pageToken === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(q.pageToken) ? q.pageToken : undefined);
   const bad = (reply, what) => reply.code(400).send({ error: `bad ${what}` });
 
-  app.get('/api/home', async () => yt.home());
-  app.get('/api/subscriptions', async () => ({ channels: await yt.subscriptions() }));
+  app.get('/api/home', async (req) => yt(req).home());
+  app.get('/api/subscriptions', async (req) => ({ channels: await yt(req).subscriptions() }));
   app.get('/api/channel/:id', async (req, reply) => (
-    CHANNEL_RE.test(req.params.id) ? yt.channel(req.params.id, page(req.query)) : bad(reply, 'channel id')));
-  app.get('/api/playlists', async () => ({ playlists: await yt.playlists() }));
+    CHANNEL_RE.test(req.params.id) ? yt(req).channel(req.params.id, page(req.query)) : bad(reply, 'channel id')));
+  app.get('/api/playlists', async (req) => ({ playlists: await yt(req).playlists() }));
   app.get('/api/playlist/:id', async (req, reply) => (
-    LIST_RE.test(req.params.id) ? yt.playlist(req.params.id, page(req.query)) : bad(reply, 'playlist id')));
-  app.get('/api/liked', async (req) => yt.liked(page(req.query)));
+    LIST_RE.test(req.params.id) ? yt(req).playlist(req.params.id, page(req.query)) : bad(reply, 'playlist id')));
+  app.get('/api/liked', async (req) => yt(req).liked(page(req.query)));
   app.get('/api/search', async (req, reply) => {
     const q = String(req.query.q || '').trim();
     if (!q || q.length > 100) return bad(reply, 'search');
-    return yt.search(q);
+    return yt(req).search(q);
   });
   app.get('/api/video/:id', async (req, reply) => (
-    ID_RE.test(req.params.id) ? { video: await yt.video(req.params.id) } : bad(reply, 'video id')));
+    ID_RE.test(req.params.id) ? { video: await yt(req).video(req.params.id) } : bad(reply, 'video id')));
 
   app.get('/api/audio/:id', async (req, reply) => {
     if (!cfg.audioEnabled) return reply.code(404).send({ error: 'audio mode is off' });

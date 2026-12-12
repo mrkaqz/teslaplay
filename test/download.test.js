@@ -56,6 +56,28 @@ describe('downloads', () => {
     expect(readdirSync(dir)).toEqual([`${VID}.media`]);
   });
 
+  it('logs what it downloads and how far it got', async () => {
+    const lines = [];
+    const yt = fakeYtDlp();
+    const c = clock();
+    const d = createDownloads({ dir: tmp(), format: 'f', spawn: yt.spawn, log: (m) => lines.push(m), label: () => '"Cats"', now: c.now });
+    d.start(VID);
+    for (const done of [50, 120, 150, 990]) {
+      c.advance(1000);
+      yt.procs[0].stdout.write(`TP|avc1|${done * 1e4}|${1000 * 1e4}|NA\n`);
+      await tick();
+    }
+    yt.procs[0].finish();
+    d.start(VID);
+    expect(lines).toEqual([
+      'download started: video of "Cats"',
+      expect.stringContaining('downloading video of "Cats": 12% (1.2 of 10.0 MB'),
+      expect.stringContaining('99%'),
+      expect.stringContaining('download finished: video of "Cats"'),
+      expect.stringContaining('is already downloaded'),
+    ]);
+  });
+
   it('reports a failure and allows a retry', async () => {
     const yt = fakeYtDlp();
     const d = createDownloads({ dir: tmp(), format: 'f', spawn: yt.spawn });
