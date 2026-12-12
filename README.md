@@ -81,14 +81,63 @@ cd teslaplay && docker compose up -d --build
 
 ### ติดตั้งเป็น Home Assistant add-on (แทนข้อ 2)
 
-ใช้ได้กับ Home Assistant OS / Supervised (x86_64 หรือ ARM64)
+ถ้ามี Home Assistant อยู่แล้ว ไม่ต้องเขียน `docker-compose.yml` เอง
+
+**ต้องมี:** Home Assistant OS หรือ Supervised (x86_64 หรือ ARM64) — แบบ Home Assistant Container / Core ไม่มี add-on ให้ใช้ Docker ตามข้อ 2
+
+#### 1. เพิ่ม repository
+
+กดปุ่มนี้:
 
 [![เพิ่ม repository ใน Home Assistant](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Fmrkaqz%2Fteslaplay)
 
-1. **Settings → Apps (Add-ons) → Install app → ⋮ → Repositories** เพิ่ม `https://github.com/mrkaqz/teslaplay`
-2. ติดตั้ง **TeslaPlay** กด **Start** แล้วกด **Open Web UI** เพื่อตั้งค่าครั้งแรก
+หรือเพิ่มเอง:
 
-รายละเอียดอยู่ใน [teslaplay/DOCS.md](teslaplay/DOCS.md)
+1. **Settings → Apps** (เวอร์ชันเก่าชื่อ **Add-ons**) → **Install app** (Add-on Store)
+2. เมนู **⋮** มุมขวาบน → **Repositories**
+3. วาง `https://github.com/mrkaqz/teslaplay` แล้วกด **Add**
+
+#### 2. ติดตั้งและเริ่ม
+
+1. เลือก **TeslaPlay** ในร้าน (ถ้าไม่เห็น ให้รีเฟรชหน้า หรือเมนู ⋮ → **Check for updates**)
+2. กด **Install** (ดาวน์โหลด image อาจใช้เวลาหลายนาที)
+3. เปิด **Start on boot** และ **Watchdog** ถ้าต้องการให้ทำงานตลอด
+4. กด **Start** แล้วดูแท็บ **Log** ว่าไม่มี error
+
+#### 3. ตั้งค่าครั้งแรก
+
+กด **Open Web UI** (หรือเปิด `http://<IP ของ Home Assistant>:7540`) ตั้งรหัสผ่าน แล้วใส่ Google Client ID / Client secret (ดูข้อ 1 ด้านบน หรือคำแนะนำในหน้าตั้งค่า) จากนั้นเชื่อมต่อบัญชี Google ด้วยการสแกน QR
+
+> **สำคัญ:** ตั้งค่าให้เสร็จ **ก่อน** เปิดให้เข้าจากอินเทอร์เน็ต เพราะคนแรกที่เปิดหน้าตั้งค่าจะเป็นคนกำหนดรหัสผ่าน
+
+#### 4. เปิดผ่าน HTTPS (จำเป็นสำหรับตัวเล่น canvas)
+
+ใน Cloudflare Tunnel ของคุณ (dashboard หรือ add-on Cloudflared) เพิ่ม **Public hostname** เช่น `play.yourdomain.com` → Service `HTTP` `<IP ของ Home Assistant>:7540` แล้วใช้ที่อยู่ `https://play.yourdomain.com`
+
+> ถ้าเปิดผ่าน `http://` (รวมถึงปุ่ม Open Web UI) เบราว์เซอร์จะปิด WebCodecs และวิดีโอจะเล่นด้วย **ตัวเล่น YouTube** แทนตัวเล่น canvas เป็นกฎของเบราว์เซอร์ ไม่ใช่ปัญหาของ add-on
+
+#### ตัวเลือกของ add-on (แท็บ Configuration)
+
+| ตัวเลือก | ค่าเริ่มต้น | ความหมาย |
+|---|---|---|
+| `video_cache_mb` | 2000 | พื้นที่เก็บวิดีโอ/เสียงที่ดาวน์โหลด (MB) เต็มแล้วลบไฟล์เก่าสุด ไม่รวมอยู่ใน backup |
+| `reset_password` | off | ลืมรหัสผ่าน: เปิด on → Save → Restart แล้วตั้งรหัสใหม่บนหน้าเว็บ จากนั้นปิดกลับเป็น off |
+
+แก้แล้วต้องกด **Save** และ **Restart** add-on
+
+#### อัปเดตและข้อมูล
+
+- เมื่อมีเวอร์ชันใหม่ Home Assistant จะแสดงปุ่ม **Update** ในหน้า add-on (yt-dlp อัปเดตเองทุกครั้งที่ add-on เริ่มทำงาน จึง restart ได้ถ้าจู่ ๆ เล่นไม่ได้)
+- ข้อมูลเก็บถาวรใน add-on และอยู่ใน backup ของ Home Assistant การ **Uninstall** จะลบข้อมูลทั้งหมด
+- ถ้าเคยรันด้วย Docker บนเครื่องเดียวกัน ให้หยุด container เดิมก่อน (ใช้พอร์ต 7540 เหมือนกัน) และต้องตั้งค่าใหม่ ข้อมูลไม่ย้ายตามมา
+
+#### แก้ปัญหา
+
+| อาการ | ตรวจสอบ |
+|---|---|
+| วิดีโอขึ้นเป็นตัวเล่น YouTube | เปิดผ่าน `https://` หรือยัง, ติ๊ก “ตัวเล่นแบบ canvas” ในหน้าตั้งค่า, ไลฟ์สดใช้ตัวเล่น YouTube เสมอ |
+| Start ไม่ได้ | แท็บ **Log** ของ add-on (พอร์ต 7540 อาจถูกใช้อยู่) |
+| เล่นไม่ได้ / เสียงหรือภาพผิดปกติ | ในแอป **ตั้งค่า → Debug log → แสดง log → คัดลอก** |
 
 ### 3. ตั้งค่าครั้งแรก
 
