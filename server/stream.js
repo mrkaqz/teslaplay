@@ -1,29 +1,17 @@
 // Video+audio stream route: yt-dlp resolves <=720p H.264 + audio URLs, ffmpeg remuxes to fragmented MP4.
 // Note: fetching streams outside YouTube's player goes against YouTube's terms of service.
-import { execFile, spawn as nodeSpawn } from 'node:child_process';
+import { spawn as nodeSpawn } from 'node:child_process';
 import { PassThrough } from 'node:stream';
 import { ID_RE } from './youtube.js';
+import { createYtDlpResolver } from './ytdlp.js';
 
 const VIDEO_FORMAT =
   'bestvideo[height<=720][vcodec^=avc1]+bestaudio[acodec=opus]/' +
   'bestvideo[height<=720][vcodec^=avc1]+bestaudio/' +
   'best[height<=720][ext=mp4]/best[height<=720]';
 
-export function ytDlpVideoResolver({ ytDlpPath, extraArgs = ['--js-runtimes', 'node'] }) {
-  return (id) => new Promise((resolve, reject) => {
-    execFile(ytDlpPath, [
-      '-f', VIDEO_FORMAT,
-      '-g', '--no-playlist', '--no-warnings', ...extraArgs,
-      `https://www.youtube.com/watch?v=${id}`,
-    ], { timeout: 45_000 }, (err, stdout, stderr) => {
-      if (err) return reject(new Error(`yt-dlp failed: ${(stderr || err.message).trim().split('\n').pop()}`));
-      const urls = stdout.trim().split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
-      if (!urls.length || urls.length > 2 || urls.some((u) => !/^https:\/\//.test(u))) {
-        return reject(new Error('yt-dlp returned invalid video URLs'));
-      }
-      resolve(urls);
-    });
-  });
+export function ytDlpVideoResolver(opts) {
+  return createYtDlpResolver({ ...opts, format: VIDEO_FORMAT });
 }
 
 export function buildFfmpegArgs(urls, startSec) {
@@ -43,7 +31,7 @@ export function buildFfmpegArgs(urls, startSec) {
   ];
 }
 
-export function createVideoStream({ resolve, spawn = nodeSpawn, ffmpegPath = 'ffmpeg', now = () => Date.now() }) {
+export function createVideoStream({ resolve, spawn = nodeSpawn, ffmpegPath = 'ffmpeg', now = () => Date.now(), log = () => {} }) {
   const cache = new Map(); // id -> { urls, exp }
   const inflight = new Map();
 
@@ -129,15 +117,18 @@ export function createVideoStream({ resolve, spawn = nodeSpawn, ffmpegPath = 'ff
         const urls = await urlsFor(id, false);
         try {
           stream = await startFfmpeg(urls, startSec, request);
-        } catch {
+        } catch (first) {
+          log(`ffmpeg ${id} failed, retrying with a new URL: ${first.message}`);
           const freshUrls = await urlsFor(id, true);
           stream = await startFfmpeg(freshUrls, startSec, request);
         }
       } catch (e) {
         request.log.warn({ err: e.message, id }, 'video stream failed');
+        log(`video stream ${id} failed: ${e.message}`);
         return reply.code(502).send({ error: 'could not stream this video' });
       }
 
+      log(`video stream ${id} started at ${startSec}s`);
       reply.code(200);
       reply.header('content-type', 'video/mp4');
       reply.header('cache-control', 'private, no-store');

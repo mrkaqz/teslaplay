@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { createCanvasPlayer } from './canvasEngine.js';
+import { note } from './log.js';
 
 const mmss = (t) => {
   const s = Math.max(0, Math.floor(t || 0));
@@ -42,6 +43,7 @@ export function CanvasVideoView({ id, duration = 0, start, posRef, onEnded, onFa
       onState: (s) => setStatus(s),
       onEnded: () => onEnded?.(),
       onError: (e) => {
+        note(`canvas player ${id}: ${e?.name || 'Error'}: ${e?.message || e}`);
         setStatus('error');
         setErrMsg(e?.message || 'เล่นวิดีโอผ่าน Canvas ไม่ได้');
       },

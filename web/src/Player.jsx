@@ -3,6 +3,7 @@ import { api, getQueue } from './api.js';
 import { go } from './router.js';
 import { CanvasVideoView } from './CanvasVideoView.jsx';
 import { supportsWebCodecs } from './canvasEngine.js';
+import { note } from './log.js';
 
 let ytReady;
 function loadYouTubeApi() {
@@ -97,7 +98,10 @@ function AudioView({ video, start, posRef, onEnded, onNext }) {
         onPlay={() => setPlaying(true)}
         onPause={() => setPlaying(false)}
         onEnded={onEnded}
-        onError={() => setErr('เล่นเสียงไม่ได้ (yt-dlp อาจต้องอัปเดต)')}
+        onError={() => {
+          note(`audio player ${video.id}: media error ${el.current?.error?.code ?? '?'} ${el.current?.error?.message ?? ''}`);
+          setErr('เล่นเสียงไม่ได้ (ดูรายละเอียดที่ ตั้งค่า > Debug log)');
+        }}
       />
       {video.thumb && <img class="cover" src={video.thumb} alt="" referrerpolicy="no-referrer" />}
       <div class="audio-title">{video.title}</div>

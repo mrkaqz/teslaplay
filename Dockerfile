@@ -9,11 +9,14 @@ RUN npm run build && npm prune --omit=dev
 # ---- yt-dlp (standalone binary, no Python needed) ----
 FROM --platform=$BUILDPLATFORM node:22-bookworm-slim AS ytdlp
 ARG TARGETARCH
+# CI passes the current release number, so a cached layer can never keep an old yt-dlp.
+ARG YTDLP_VERSION=latest
 RUN node -e " \
   const a = process.env.TARGETARCH || (process.arch === 'arm64' ? 'arm64' : 'amd64'); \
   const map = { arm64: 'yt-dlp_linux_aarch64', arm: 'yt-dlp_linux_armv7l', amd64: 'yt-dlp_linux' }; \
   const f = map[a] || 'yt-dlp_linux'; \
-  fetch('https://github.com/yt-dlp/yt-dlp/releases/latest/download/' + f) \
+  const v = process.env.YTDLP_VERSION; \
+  fetch('https://github.com/yt-dlp/yt-dlp/releases/' + (v === 'latest' ? 'latest/download/' : 'download/' + v + '/') + f) \
     .then(r => { if (!r.ok) throw new Error('download ' + r.status); return r.arrayBuffer(); }) \
     .then(b => require('fs').writeFileSync('/yt-dlp', Buffer.from(b), { mode: 0o755 })) \
     .catch(e => { console.error(e); process.exit(1); });"
@@ -23,8 +26,9 @@ FROM node:22-bookworm-slim
 RUN apt-get update \
   && apt-get install -y --no-install-recommends ffmpeg \
   && rm -rf /var/lib/apt/lists/*
-COPY --from=ytdlp --chown=node:node /yt-dlp /usr/local/bin/yt-dlp
-RUN mkdir -p /data && chown node:node /data
+# yt-dlp lives in a folder the app user owns, so "yt-dlp -U" can replace it on start.
+RUN mkdir -p /data /opt/yt-dlp && chown node:node /data /opt/yt-dlp
+COPY --from=ytdlp --chown=node:node /yt-dlp /opt/yt-dlp/yt-dlp
 WORKDIR /app
 COPY --from=build /app/package.json ./
 COPY --from=build /app/node_modules ./node_modules
@@ -32,7 +36,8 @@ COPY --from=build /app/server ./server
 COPY --from=build /app/web/dist ./web/dist
 COPY docker-entrypoint.sh /usr/local/bin/
 RUN chmod +x /usr/local/bin/docker-entrypoint.sh
-ENV NODE_ENV=production PORT=7540 DATA_DIR=/data
+ARG APP_VERSION=dev
+ENV NODE_ENV=production PORT=7540 DATA_DIR=/data APP_VERSION=$APP_VERSION PATH=/opt/yt-dlp:$PATH
 USER node
 EXPOSE 7540
 VOLUME ["/data"]

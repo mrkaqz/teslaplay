@@ -50,11 +50,18 @@ jobs:
             type=ref,event=branch
             type=semver,pattern={{version}}
             type=sha
+      - id: ytdlp
+        run: echo "version=$(gh release view --repo yt-dlp/yt-dlp --json tagName --jq .tagName)" >> "$GITHUB_OUTPUT"
+        env:
+          GH_TOKEN: ${{ github.token }}
       - uses: docker/build-push-action@v6
         with:
           context: .
           platforms: linux/amd64,linux/arm64
           push: true
+          build-args: |
+            YTDLP_VERSION=${{ steps.ytdlp.outputs.version }}
+            APP_VERSION=${{ github.sha }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha

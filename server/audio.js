@@ -1,26 +1,16 @@
 // Audio-only mode: yt-dlp finds the audio stream, the server passes it through to <audio>.
 // Used only for listening without a picture (for example while the car is moving).
 // Note: fetching streams outside YouTube's player goes against YouTube's terms of service.
-import { execFile } from 'node:child_process';
 import { Readable } from 'node:stream';
 import { ID_RE } from './youtube.js';
+import { createYtDlpResolver } from './ytdlp.js';
 
-export function ytDlpResolver({ ytDlpPath, extraArgs = ['--js-runtimes', 'node'] }) {
-  return (id) => new Promise((resolve, reject) => {
-    execFile(ytDlpPath, [
-      '-f', 'bestaudio[ext=m4a]/bestaudio[acodec=opus]/bestaudio',
-      '-g', '--no-playlist', '--no-warnings', ...extraArgs,
-      `https://www.youtube.com/watch?v=${id}`,
-    ], { timeout: 45_000 }, (err, stdout, stderr) => {
-      if (err) return reject(new Error(`yt-dlp failed: ${(stderr || err.message).trim().split('\n').pop()}`));
-      const url = stdout.trim().split('\n')[0];
-      if (!/^https:\/\//.test(url)) return reject(new Error('yt-dlp returned no URL'));
-      resolve(url);
-    });
-  });
+export function ytDlpResolver(opts) {
+  const resolve = createYtDlpResolver({ ...opts, format: 'bestaudio[ext=m4a]/bestaudio[acodec=opus]/bestaudio' });
+  return async (id) => (await resolve(id))[0];
 }
 
-export function createAudio({ resolve, fetch = globalThis.fetch, now = () => Date.now() }) {
+export function createAudio({ resolve, fetch = globalThis.fetch, now = () => Date.now(), log = () => {} }) {
   const cache = new Map(); // id -> { url, exp }
   const inflight = new Map();
 
@@ -55,9 +45,11 @@ export function createAudio({ resolve, fetch = globalThis.fetch, now = () => Dat
         if (res.status === 403 || res.status === 410) res = await upstream(id, range, true);
       } catch (e) {
         request.log.warn({ err: e.message, id }, 'audio resolve failed');
+        log(`audio ${id} failed: ${e.message}`);
         return reply.code(502).send({ error: 'could not get audio for this video' });
       }
       if (!res.ok && res.status !== 206) {
+        log(`audio ${id} refused by YouTube: ${res.status}`);
         return reply.code(502).send({ error: `audio upstream ${res.status}` });
       }
       reply.code(res.status);

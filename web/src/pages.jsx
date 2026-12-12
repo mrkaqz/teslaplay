@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { api } from './api.js';
 import { go } from './router.js';
+import { clientLog } from './log.js';
 import { ErrorBox, Loading, PagedVideos, VideoGrid, useApi } from './components.jsx';
 
 export function Login({ onDone }) {
@@ -120,6 +121,45 @@ function SettingsForm({ onChange }) {
         </form>
       )}
       {msg && <p>{msg}</p>}
+      <ErrorBox error={err} />
+    </>
+  );
+}
+
+function DebugLog() {
+  const [text, setText] = useState('');
+  const [msg, setMsg] = useState('');
+  const [err, setErr] = useState(null);
+  const box = useRef(null);
+  const load = async () => {
+    setErr(null); setMsg('');
+    try {
+      const d = await api('debug');
+      setText(`${d.text}\n\n--- browser ---\n${clientLog()}`);
+    } catch (e) { setErr(e); }
+  };
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      // No clipboard API over plain HTTP on the LAN.
+      box.current.select();
+      if (!document.execCommand('copy')) { setMsg('คัดลอกไม่ได้ ให้เลือกข้อความแล้วคัดลอกเอง'); return; }
+    }
+    setMsg('คัดลอกแล้ว ✅');
+  };
+  return (
+    <>
+      <h2>Debug log</h2>
+      <p class="muted small">บันทึกการทำงานล่าสุดสำหรับหาสาเหตุปัญหา (ตัด URL ของวิดีโอและ IP ออกแล้ว หายเมื่อรีสตาร์ต)</p>
+      <button class="btn big" onClick={load}>{text ? 'โหลดใหม่' : 'แสดง log'}</button>
+      {text && (
+        <>
+          <textarea ref={box} class="logbox" readonly value={text} />
+          <button class="btn primary big" onClick={copy}>คัดลอก log</button>
+          {msg && <p>{msg}</p>}
+        </>
+      )}
       <ErrorBox error={err} />
     </>
   );
@@ -293,6 +333,7 @@ export function Settings({ me, onChange }) {
       <p>โควตา YouTube API วันนี้: {me.quota.used.toLocaleString()} / {me.quota.limit.toLocaleString()} ({pct}%)</p>
       <div class="meter"><div style={{ width: `${Math.min(100, pct)}%` }} /></div>
       <SettingsForm onChange={onChange} />
+      <DebugLog />
       {me.google.connected
         ? <button class="btn big" onClick={signOut}>ยกเลิกการเชื่อมต่อ Google</button>
         : <button class="btn primary big" onClick={() => go('/connect')}>เชื่อมต่อ Google</button>}

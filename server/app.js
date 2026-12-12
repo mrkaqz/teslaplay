@@ -10,24 +10,28 @@ import { createGoogle, GoogleError } from './google.js';
 import { createYouTube, ID_RE, CHANNEL_RE, LIST_RE } from './youtube.js';
 import { createAudio, ytDlpResolver } from './audio.js';
 import { createVideoStream, ytDlpVideoResolver } from './stream.js';
+import { createDebugLog } from './debuglog.js';
 
 // deps lets tests swap in fakes: { store, fetch, audioResolve, videoResolve, spawnFfmpeg, now, staticDir }
-export async function buildApp({ cfg, store, fetch = globalThis.fetch, audioResolve, videoResolve, spawnFfmpeg, now, staticDir, logger = true }) {
+export async function buildApp({ cfg, store, fetch = globalThis.fetch, audioResolve, videoResolve, spawnFfmpeg, now, staticDir, logger = true, debug = createDebugLog() }) {
+  const log = (message) => debug.add(message);
   const app = Fastify({ logger, trustProxy: true });
   const settings = createSettings({ cfg, store });
   const auth = createAuth({ store, cfg, settings, now });
   const google = createGoogle({ cfg, store, fetch, now });
   const yt = createYouTube({ cfg, store, google, fetch });
   const audio = createAudio({
-    resolve: audioResolve || ytDlpResolver({ ytDlpPath: cfg.ytDlpPath }),
+    resolve: audioResolve || ytDlpResolver({ ytDlpPath: cfg.ytDlpPath, log }),
     fetch,
     now,
+    log,
   });
   const stream = createVideoStream({
-    resolve: videoResolve || ytDlpVideoResolver({ ytDlpPath: cfg.ytDlpPath }),
+    resolve: videoResolve || ytDlpVideoResolver({ ytDlpPath: cfg.ytDlpPath, log }),
     spawn: spawnFfmpeg,
     ffmpegPath: cfg.ffmpegPath,
     now,
+    log,
   });
 
   await app.register(cookie);
@@ -40,6 +44,7 @@ export async function buildApp({ cfg, store, fetch = globalThis.fetch, audioReso
   });
 
   app.setErrorHandler((err, req, reply) => {
+    log(`${req.method} ${req.url.split('?')[0]} error: ${err.message}`);
     if (err instanceof GoogleError) return reply.code(err.status).send({ error: err.message });
     if (err.statusCode === 429) return reply.code(429).send({ error: 'Too many attempts, wait a moment' });
     req.log.error(err);
@@ -96,6 +101,14 @@ export async function buildApp({ cfg, store, fetch = globalThis.fetch, audioReso
     quota: yt.quota(),
     audioEnabled: cfg.audioEnabled,
     videoStreamEnabled: cfg.videoStreamEnabled,
+  }));
+
+  app.get('/api/debug', async () => ({
+    text: [
+      `TeslaPlay ${process.env.APP_VERSION || 'dev'}, node ${process.version}, ${process.platform} ${process.arch}`,
+      `canvas video ${cfg.videoStreamEnabled ? 'on' : 'off'}, audio mode ${cfg.audioEnabled ? 'on' : 'off'}, Google ${google.connected() ? 'connected' : 'not connected'}`,
+      debug.text(),
+    ].join('\n'),
   }));
 
   // ---- settings ----
