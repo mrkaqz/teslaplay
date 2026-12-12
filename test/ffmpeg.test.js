@@ -28,10 +28,12 @@ describe.skipIf(!hasFfmpeg)('ffmpeg output', () => {
   function measure(args, name) {
     const out = join(dir, name);
     writeFileSync(out, execFileSync('ffmpeg', args, { maxBuffer: 64 * 1024 * 1024 }));
-    const packets = JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-of', 'json', '-show_entries', 'packet=codec_type,pts_time,duration_time', out], { maxBuffer: 64 * 1024 * 1024 })).packets;
+    const packets = JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-of', 'json', '-show_entries', 'packet=codec_type,pts_time', out], { maxBuffer: 64 * 1024 * 1024 })).packets;
     const track = (type) => {
-      const own = packets.filter((p) => p.codec_type === type);
-      return { first: Math.min(...own.map((p) => Number(p.pts_time))), seconds: own.reduce((t, p) => t + Number(p.duration_time), 0) };
+      // From timestamps: ffprobe gives no packet duration for Opus here.
+      const times = packets.filter((p) => p.codec_type === type).map((p) => Number(p.pts_time));
+      const first = Math.min(...times);
+      return { first, seconds: Math.max(...times) - first };
     };
     const video = track('video');
     const audio = track('audio');
