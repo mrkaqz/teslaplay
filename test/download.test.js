@@ -105,6 +105,21 @@ describe('downloads', () => {
     expect(d.file('oldoldoldol')).toBeNull();
   });
 
+  it('leaves the folders of running downloads alone when the cache is full', () => {
+    const dir = tmp();
+    writeFileSync(join(dir, 'oldoldoldol.media'), 'x'.repeat(80));
+    utimesSync(join(dir, 'oldoldoldol.media'), new Date(1000), new Date(1000));
+    const yt = fakeYtDlp();
+    const d = createDownloads({ dir, format: 'f', spawn: yt.spawn, maxBytes: 50 });
+    d.start('aaaaaaaaaaa');
+    utimesSync(yt.procs[0].out, new Date(2000), new Date(2000));
+    d.start('bbbbbbbbbbb');
+    yt.procs[1].finish(0, 'y'.repeat(60));
+    expect(d.file('oldoldoldol')).toBeNull(); // the cleanup went past the folder
+    expect(existsSync(yt.procs[0].out)).toBe(true);
+    expect(d.status('aaaaaaaaaaa').state).toBe('downloading');
+  });
+
   it('streams from the downloaded file without asking YouTube again', async () => {
     const c = clock();
     const yt = fakeYtDlp();

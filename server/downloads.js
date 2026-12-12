@@ -45,7 +45,8 @@ export function createDownloads({
   }
 
   function prune() {
-    const files = readdirSync(dir).filter((n) => n.endsWith('.media') || n.endsWith('.audio'))
+    // Not the .part- folders of downloads still running: their names end the same way.
+    const files = readdirSync(dir).filter((n) => !n.startsWith('.part-') && (n.endsWith('.media') || n.endsWith('.audio')))
       .map((n) => ({ path: join(dir, n), ...statSync(join(dir, n)) }))
       .sort((a, b) => b.mtimeMs - a.mtimeMs);
     let total = 0;
