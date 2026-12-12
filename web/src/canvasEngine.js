@@ -55,6 +55,11 @@ export function shouldHoldDownload({ hasAudio, audioAheadSec, pendingVideo }) {
   return pendingVideo >= 150;
 }
 
+export function outputDelaySec(ctx) {
+  const sec = (ctx?.outputLatency || 0) + (ctx?.baseLatency || 0);
+  return sec > 0 && sec < 1 ? sec : 0;
+}
+
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 export function createCanvasPlayer({
@@ -75,6 +80,7 @@ export function createCanvasPlayer({
   let worklet = null;
   let analyser = null;
   let levelTimer = null;
+  let drawnUs = 0; // timestamp of the picture on screen
   let workletUrl = null;
   let abortCtl = null;
   let rafId = null;
@@ -160,8 +166,11 @@ export function createCanvasPlayer({
       onTime?.(absTime);
     }
 
-    const frame = pickVideoFrame(frameQueue, Math.round(clockSec * 1_000_000));
+    // Sound leaves the speakers a little after the audio clock counts it, so the picture waits too.
+    const delaySec = hasAudio ? outputDelaySec(audioCtx) : 0;
+    const frame = pickVideoFrame(frameQueue, Math.round(Math.max(0, clockSec - delaySec) * 1_000_000));
     if (frame) {
+      drawnUs = frame.timestamp;
       if (canvas.width !== frame.displayWidth || canvas.height !== frame.displayHeight) {
         canvas.width = frame.displayWidth || 1280;
         canvas.height = frame.displayHeight || 720;
@@ -207,7 +216,8 @@ export function createCanvasPlayer({
       if (++ticks < 25) return;
       clearInterval(levelTimer);
       onLog?.(`sound check: peak level ${peak.toFixed(3)}, decoded ${(pushedAudioSamples / sampleRate).toFixed(1)}s, `
-        + `played ${(samplesPlayed / sampleRate).toFixed(1)}s, output ${audioCtx.state} at ${audioCtx.sampleRate}Hz`);
+        + `played ${(samplesPlayed / sampleRate).toFixed(1)}s, picture ${Math.round((samplesPlayed / sampleRate - drawnUs / 1e6) * 1000)}ms behind the audio clock, `
+        + `output delay ${Math.round(outputDelaySec(audioCtx) * 1000)}ms, output ${audioCtx.state} at ${audioCtx.sampleRate}Hz`);
     }, 200);
   }
 

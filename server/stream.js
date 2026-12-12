@@ -15,7 +15,9 @@ export function ytDlpVideoResolver(opts) {
 }
 
 export function buildFfmpegArgs(urls, startSec) {
-  const seek = startSec > 0 ? ['-ss', String(startSec)] : [];
+  // The picture is copied, so it can only start on a keyframe. With one input (the downloaded
+  // file) the sound has to start there too, or it runs ahead by up to one keyframe interval.
+  const seek = startSec > 0 ? [...(urls[1] ? [] : ['-noaccurate_seek']), '-ss', String(startSec)] : [];
   return [
     '-hide_banner', '-loglevel', 'error',
     ...seek, '-i', urls[0],

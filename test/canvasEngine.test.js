@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { insertFrameSorted, pickVideoFrame, shouldHoldDownload, supportsWebCodecs, wantsDecode } from '../web/src/canvasEngine.js';
+import { insertFrameSorted, outputDelaySec, pickVideoFrame, shouldHoldDownload, supportsWebCodecs, wantsDecode } from '../web/src/canvasEngine.js';
 
 function fakeFrame(timestamp) {
   let closed = false;
@@ -55,5 +55,13 @@ describe('canvas player buffering', () => {
   it('decodes only a few frames ahead', () => {
     expect(wantsDecode(0, 0)).toBe(true);
     expect(wantsDecode(10, 2)).toBe(false);
+  });
+});
+
+describe('audio output delay', () => {
+  it('adds up what the browser reports and ignores nonsense', () => {
+    expect(outputDelaySec({ outputLatency: 0.2, baseLatency: 0.05 })).toBeCloseTo(0.25);
+    expect(outputDelaySec({})).toBe(0);
+    expect(outputDelaySec({ outputLatency: 30 })).toBe(0);
   });
 });
