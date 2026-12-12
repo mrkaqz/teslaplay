@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { buildFfmpegArgs } from '../server/stream.js';
+import { buildFfmpegArgs, findKeyframe, seekPoint } from '../server/stream.js';
 
 const hasFfmpeg = !spawnSync('ffmpeg', ['-version']).error;
 
@@ -33,12 +33,30 @@ describe.skipIf(!hasFfmpeg)('ffmpeg output', () => {
       // From timestamps: ffprobe gives no packet duration for Opus here.
       const times = packets.filter((p) => p.codec_type === type).map((p) => Number(p.pts_time));
       const first = Math.min(...times);
-      return { first, seconds: Math.max(...times) - first };
+      const sorted = times.sort((a, b) => a - b);
+      // A hole in the sound (one packet "lasting" seconds) stalls the player.
+      const gap = Math.max(...sorted.slice(1).map((t, i) => t - sorted[i]));
+      return { first, seconds: Math.max(...times) - first, gap };
     };
     const video = track('video');
     const audio = track('audio');
     console.log(`${name}: video ${video.seconds.toFixed(2)}s from ${video.first.toFixed(3)}, audio ${audio.seconds.toFixed(2)}s from ${audio.first.toFixed(3)}`);
     return { video, audio };
+  }
+
+  it('finds the keyframe a seek starts from', async () => {
+    expect(await findKeyframe(source, 12.3)).toBeCloseTo(10, 1);
+    expect(await findKeyframe(source, 15)).toBeCloseTo(15, 1);
+    expect(await findKeyframe('no-such-file', 12.3)).toBe(12.3);
+  }, 60_000);
+
+  // The player is told the stream begins at the keyframe, so it must begin exactly there.
+  for (const start of [5.01, 12.3, 29]) {
+    it(`starts at the announced keyframe when asked for ${start}s`, async () => {
+      const keyframe = await findKeyframe(source, start);
+      const { video } = measure(buildFfmpegArgs([source], seekPoint(keyframe)), `key-${start}.mp4`);
+      expect(Math.abs(video.seconds - (30 - keyframe))).toBeLessThan(0.25);
+    }, 60_000);
   }
 
   for (const start of [0, 12.3, 18]) {
@@ -47,6 +65,7 @@ describe.skipIf(!hasFfmpeg)('ffmpeg output', () => {
       // Both run to the end of the source, so equal lengths mean they began at the same moment.
       expect(Math.abs(video.seconds - audio.seconds)).toBeLessThan(0.25);
       expect(Math.abs(video.first - audio.first)).toBeLessThan(0.25);
+      expect(audio.gap).toBeLessThan(0.15);
     }, 60_000);
   }
 });

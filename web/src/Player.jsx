@@ -177,11 +177,15 @@ export function Player({ id, me }) {
     const q = getQueue();
     const i = q.findIndex((v) => v.id === id);
     if (i >= 0 && q[i + 1]) go(`/watch/${q[i + 1].id}`);
+    return i >= 0 && !!q[i + 1];
   };
   const ended = () => {
     endedRef.current = true;
     reportPlayback({ id, event: 'end', mode: shown });
-    next();
+    // A finished video returns to the home page. Audio only goes on to the next track, so that
+    // nobody has to touch the screen while driving.
+    if (mode === 'audio' && next()) return;
+    go('/');
   };
 
   const switchMode = (m) => {

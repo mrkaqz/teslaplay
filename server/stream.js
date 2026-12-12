@@ -1,6 +1,6 @@
 // Video+audio stream route: yt-dlp resolves <=720p H.264 + audio URLs, ffmpeg remuxes to fragmented MP4.
 // Note: fetching streams outside YouTube's player goes against YouTube's terms of service.
-import { spawn as nodeSpawn } from 'node:child_process';
+import { execFile, spawn as nodeSpawn } from 'node:child_process';
 import { PassThrough } from 'node:stream';
 import { ID_RE } from './youtube.js';
 import { createYtDlpResolver } from './ytdlp.js';
@@ -15,7 +15,9 @@ export function ytDlpVideoResolver(opts) {
 }
 
 export function buildFfmpegArgs(urls, startSec) {
-  const seek = startSec > 0 ? ['-ss', String(startSec)] : [];
+  // The picture is copied, so it can only start at a keyframe. Without -noaccurate_seek the sound
+  // would start exactly at startSec instead, seconds apart from the picture.
+  const seek = startSec > 0 ? ['-noaccurate_seek', '-ss', String(startSec)] : [];
   return [
     '-hide_banner', '-loglevel', 'error',
     ...seek, '-i', urls[0],
@@ -31,7 +33,25 @@ export function buildFfmpegArgs(urls, startSec) {
   ];
 }
 
-export function createVideoStream({ resolve, spawn = nodeSpawn, ffmpegPath = 'ffmpeg', now = () => Date.now(), log = () => {}, localFile = () => null, label = (id) => id }) {
+// What to ask ffmpeg for to start at this keyframe. It backs off by some 0.15s from what it is
+// given (B-frames, Opus pre-skip), which would land on the keyframe before.
+export const seekPoint = (keyframe) => (keyframe > 0 ? keyframe + 0.5 : 0);
+
+// The keyframe a seek to "sec" in this file really starts from.
+export function findKeyframe(file, sec, ffmpegPath = 'ffmpeg') {
+  const ffprobe = ffmpegPath.replace(/ffmpeg(\.exe)?$/, 'ffprobe$1');
+  return new Promise((resolve) => {
+    execFile(ffprobe, [
+      '-v', 'error', '-select_streams', 'v:0', '-read_intervals', `${sec}%+#1`,
+      '-show_entries', 'packet=pts_time', '-of', 'csv=p=0', file,
+    ], { timeout: 5000 }, (err, stdout) => {
+      const at = parseFloat(stdout);
+      resolve(!err && at >= 0 && at <= sec ? at : sec);
+    });
+  });
+}
+
+export function createVideoStream({ resolve, spawn = nodeSpawn, ffmpegPath = 'ffmpeg', now = () => Date.now(), log = () => {}, localFile = () => null, label = (id) => id, keyframe = findKeyframe }) {
   const cache = new Map(); // id -> { urls, exp }
   const inflight = new Map();
 
@@ -113,10 +133,12 @@ export function createVideoStream({ resolve, spawn = nodeSpawn, ffmpegPath = 'ff
       const startSec = Number.isFinite(rawStart) && rawStart > 0 ? Math.floor(rawStart * 1000) / 1000 : 0;
 
       let stream;
+      let from = startSec;
       const file = localFile(id);
       try {
         if (file) {
-          stream = await startFfmpeg([file], startSec, request);
+          if (startSec > 0) from = await keyframe(file, startSec, ffmpegPath);
+          stream = await startFfmpeg([file], seekPoint(from), request);
         } else {
           const urls = await urlsFor(id, false);
           try {
@@ -132,10 +154,12 @@ export function createVideoStream({ resolve, spawn = nodeSpawn, ffmpegPath = 'ff
         return reply.code(502).send({ error: 'could not stream this video' });
       }
 
-      log(`video stream ${label(id)} started at ${startSec}s from ${file ? 'the downloaded file' : 'YouTube'}`);
+      log(`video stream ${label(id)} started at ${startSec}s${from < startSec ? ` (keyframe at ${from.toFixed(1)}s)` : ''} from ${file ? 'the downloaded file' : 'YouTube'}`);
       reply.code(200);
       reply.header('content-type', 'video/mp4');
       reply.header('cache-control', 'private, no-store');
+      // Where the stream really begins, so the player's clock and progress bar are right.
+      if (file) reply.header('x-start-sec', String(from));
       return reply.send(stream.out);
     },
   };

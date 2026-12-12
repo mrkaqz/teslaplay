@@ -454,7 +454,8 @@ export function createCanvasPlayer({
             data: s.data,
           }));
         } else {
-          queuedAudioSec += durUs / 1e6;
+          // An Opus packet holds at most 0.12s; a longer "duration" is a gap, not sound we hold.
+          queuedAudioSec += Math.min(durUs, 120_000) / 1e6;
           audioDecoder.decode(new EncodedAudioChunk({
             type: 'key',
             timestamp: ptsUs,
@@ -478,6 +479,9 @@ export function createCanvasPlayer({
         throw new Error(body.error || `HTTP ${res.status}`);
       }
       streaming = true;
+      // The stream begins at the keyframe before the requested point.
+      const from = res.headers.get('x-start-sec');
+      if (from !== null) startOffsetSec = Number(from);
       const reader = res.body.getReader();
       let offset = 0;
       let unread = null; // the rest of the last network chunk

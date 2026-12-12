@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.1.1
+
+- Fixed: skipping or dragging the progress bar could stall and restart over and over, and left picture and sound a few seconds apart.
+- When a video finishes the app returns to the home page. Audio-only mode still goes on to the next track.
+
 ## 1.1.0
 
 - Driver profiles: each driver signs in with their own YouTube account and picks it when the app is opened. The existing sign-in becomes the first profile.
