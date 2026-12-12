@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.1.2
+
+- yt-dlp now keeps updating itself at start-up when only audio-only mode is turned off, since the video player uses it too.
+
 ## 1.1.1
 
 - Fixed: skipping or dragging the progress bar could stall and restart over and over, and left picture and sound a few seconds apart.
