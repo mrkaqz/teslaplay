@@ -73,6 +73,8 @@ export function createCanvasPlayer({
   let destroyed = false;
   let audioCtx = null;
   let worklet = null;
+  let analyser = null;
+  let levelTimer = null;
   let workletUrl = null;
   let abortCtl = null;
   let rafId = null;
@@ -141,7 +143,9 @@ export function createCanvasPlayer({
         bufferedAudioSamples = e.data.buffered;
       }
     };
-    worklet.connect(audioCtx.destination);
+    analyser = audioCtx.createAnalyser(); // only used to report the sound level in the debug log
+    worklet.connect(analyser);
+    analyser.connect(audioCtx.destination);
     await audioCtx.suspend();
   }
 
@@ -189,11 +193,30 @@ export function createCanvasPlayer({
     mp4 = null;
   }
 
+  // Listens to what goes to the speakers for a few seconds, to tell silence in the
+  // stream apart from sound that the computer or browser isn't letting through.
+  function reportSoundLevel() {
+    clearInterval(levelTimer);
+    if (!hasAudio) { onLog?.('sound check: the stream has no audio track'); return; }
+    const buf = new Float32Array(analyser.fftSize);
+    let peak = 0;
+    let ticks = 0;
+    levelTimer = setInterval(() => {
+      analyser.getFloatTimeDomainData(buf);
+      for (const v of buf) peak = Math.max(peak, Math.abs(v));
+      if (++ticks < 25) return;
+      clearInterval(levelTimer);
+      onLog?.(`sound check: peak level ${peak.toFixed(3)}, decoded ${(pushedAudioSamples / sampleRate).toFixed(1)}s, `
+        + `played ${(samplesPlayed / sampleRate).toFixed(1)}s, output ${audioCtx.state} at ${audioCtx.sampleRate}Hz`);
+    }, 200);
+  }
+
   async function maybeStartPlayback() {
     if (destroyed || audioStarted || !playing) return;
     audioStarted = true;
     clearTimeout(stallTimer);
     onLog?.('playback started');
+    reportSoundLevel();
     wallClockStartMs = performance.now();
     if (audioCtx && audioCtx.state === 'suspended') {
       try {
@@ -227,6 +250,7 @@ export function createCanvasPlayer({
     clearFrames();
     pendingVideo = [];
     clearTimeout(stallTimer);
+    clearInterval(levelTimer);
     worklet?.port.postMessage({ type: 'flush' });
     if (audioCtx && audioCtx.state === 'running') {
       await audioCtx.suspend().catch(() => {});
@@ -438,6 +462,7 @@ export function createCanvasPlayer({
     destroy() {
       destroyed = true;
       clearTimeout(stallTimer);
+      clearInterval(levelTimer);
       pendingVideo = [];
       if (rafId != null) cancelAnimationFrame(rafId);
       abortCtl?.abort();

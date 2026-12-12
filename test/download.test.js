@@ -122,3 +122,14 @@ describe('downloads', () => {
     await expect(waitForDownload(async () => ({ state: 'error', error: 'nope' }), VID, { isCancelled: () => false })).rejects.toThrow('nope');
   });
 });
+
+describe('unmerged download', () => {
+  it('is reported instead of being played without sound', () => {
+    const yt = fakeYtDlp();
+    const d = createDownloads({ dir: tmp(), format: 'f', spawn: yt.spawn });
+    d.start(VID);
+    writeFileSync(join(yt.procs[0].out, 'video.f251.webm'), 'audio');
+    yt.procs[0].finish(0, 'video only');
+    expect(d.status(VID)).toMatchObject({ state: 'error', error: 'video and audio were not merged' });
+  });
+});

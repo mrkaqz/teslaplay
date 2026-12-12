@@ -118,9 +118,12 @@ export function createDownloads({
       if (jobs.get(id) !== job || job.state === 'error') return; // cancelled or already failed
       if (code !== 0) return fail(lastError || `yt-dlp exited with code ${code}`);
       try {
-        // The merged result is the only large file left.
-        const [biggest] = readdirSync(part).map((n) => ({ path: join(part, n), size: statSync(join(part, n)).size }))
-          .sort((a, b) => b.size - a.size);
+        const files = readdirSync(part).map((n) => ({ name: n, path: join(part, n), size: statSync(join(part, n)).size }));
+        log(`download ${id} files: ${files.map((f) => `${f.name} ${(f.size / 1e6).toFixed(1)}MB`).join(', ')}`);
+        // Separate video and audio files left behind mean they were never merged:
+        // keeping only the biggest would play without sound.
+        if (files.length > 1) return fail('video and audio were not merged');
+        const [biggest] = files;
         if (!biggest?.size) return fail('yt-dlp produced no file');
         renameSync(biggest.path, fileFor(id));
         file(id);
