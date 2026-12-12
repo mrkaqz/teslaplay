@@ -24,9 +24,12 @@ export async function waitForDownload(api, id, { kind = 'video', onProgress, isC
 
 export function downloadLabel(job) {
   if (job?.state === 'merging') return 'กำลังรวมภาพกับเสียง…';
-  if (job?.state !== 'downloading' || !job.bytes) return 'กำลังเตรียมดาวน์โหลด…';
+  if (job?.state === 'preparing') return 'กำลังเตรียมเสียง…';
+  // After a failed try the server tries again by itself.
+  const retry = job?.attempt > 1 ? ` (ลองใหม่ครั้งที่ ${job.attempt})` : '';
+  if (job?.state !== 'downloading' || !job.bytes) return `กำลังเตรียมดาวน์โหลด…${retry}`;
   const what = job.stage === 'audio' ? 'เสียง' : 'วิดีโอ';
-  return `กำลังดาวน์โหลด${what} ${job.percent}% (${(job.bytes / 1e6).toFixed(1)} MB)`;
+  return `กำลังดาวน์โหลด${what} ${job.percent}% (${(job.bytes / 1e6).toFixed(1)} MB)${retry}`;
 }
 
 // Loads a whole file into the browser, so a weak signal can't interrupt it later.

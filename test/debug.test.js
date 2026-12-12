@@ -69,10 +69,12 @@ describe('debug log', () => {
     await post('/api/playback', { ...report, event: 'playing', position: 61 }, headers);
     await post('/api/client-log', { message: 'canvas player: playback started\nsecond line' }, headers);
     expect((await post('/api/playback', { ...report, event: 'toString' }, headers)).statusCode).toBe(400);
+    await post('/api/playback', { ...report, event: 'end', position: 252 }, headers);
     expect(printed[0]).toContain('someone: opened "Cats" (BBBBBBBBBBB) in the YouTube player (not opened over https), at 0:00 of 4:13');
     expect(printed[1]).toContain('playing "Cats" (BBBBBBBBBBB): 1:01 of 4:13');
     expect(printed[2]).toContain('browser: canvas player: playback started second line');
-    expect(printed).toHaveLength(3);
+    expect(printed[3]).toContain('finished "Cats" (BBBBBBBBBBB) at 4:12 of 4:13');
+    expect(printed).toHaveLength(4);
   });
 
   it('is only readable when logged in, and records a failed stream', async () => {

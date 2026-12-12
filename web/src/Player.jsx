@@ -63,17 +63,35 @@ function AudioView({ video, start, posRef, onEnded, onNext }) {
   const [time, setTime] = useState(start || 0);
   const [src, setSrc] = useState(null);
   const [loading, setLoading] = useState('กำลังเตรียมดาวน์โหลด…');
+  // Where playback really is: a jump to the end that nobody asked for doesn't move it.
+  const steady = useRef(start || 0);
+  const jumping = useRef(false); // a seek the player or the driver asked for
+  const earlyEnds = useRef(0);
+  const size = useRef(0);
 
   useEffect(() => {
     const a = el.current;
     if (!a) return undefined; // live stream: there is no player
+    steady.current = start || 0;
+    earlyEnds.current = 0;
     const onMeta = () => {
-      if (start) a.currentTime = start;
+      note(`audio player ${video.id}: ready, length ${a.duration.toFixed(0)}s (video ${video.duration || '?'}s), `
+        + `starting at ${steady.current.toFixed(0)}s, ${(size.current / 1e6).toFixed(1)} MB in this browser`);
+      if (steady.current) { jumping.current = true; a.currentTime = steady.current; }
       a.play().then(() => setNeedTap(false), () => setNeedTap(true));
     };
-    const onTime = () => { posRef.current = a.currentTime; setTime(a.currentTime); };
+    const onTime = () => {
+      if (jumping.current || Math.abs(a.currentTime - steady.current) < 5) steady.current = a.currentTime;
+      posRef.current = steady.current;
+      setTime(steady.current);
+    };
+    const onSeeked = () => {
+      if (jumping.current) steady.current = a.currentTime;
+      jumping.current = false;
+    };
     a.addEventListener('loadedmetadata', onMeta);
     a.addEventListener('timeupdate', onTime);
+    a.addEventListener('seeked', onSeeked);
 
     let cancelled = false;
     let blobUrl = null;
@@ -89,7 +107,7 @@ function AudioView({ video, start, posRef, onEnded, onNext }) {
       try {
         setLoading('กำลังโหลดลงเครื่อง…');
         const blob = await fetchWhole(direct, { signal: abort.signal, onProgress: (p) => setLoading(`กำลังโหลดลงเครื่อง ${p}%`) });
-        if (blob) url = blobUrl = URL.createObjectURL(blob);
+        if (blob) { url = blobUrl = URL.createObjectURL(blob); size.current = blob.size; }
       } catch (e) {
         if (cancelled) return;
         note(`audio player ${video.id}: could not load the whole file (${e.message}), streaming it instead`);
@@ -109,7 +127,8 @@ function AudioView({ video, start, posRef, onEnded, onNext }) {
       abort.abort();
       a.removeEventListener('loadedmetadata', onMeta);
       a.removeEventListener('timeupdate', onTime);
-      if (a.currentTime > 0) posRef.current = a.currentTime;
+      a.removeEventListener('seeked', onSeeked);
+      if (steady.current > 0) posRef.current = steady.current;
       a.pause();
       a.removeAttribute('src');
       a.load();
@@ -122,7 +141,28 @@ function AudioView({ video, start, posRef, onEnded, onNext }) {
     if (!src) return;
     if (a.paused) a.play().then(() => setNeedTap(false), () => setNeedTap(true)); else a.pause();
   };
-  const skip = (s) => { el.current.currentTime = Math.max(0, el.current.currentTime + s); };
+  const skip = (s) => { jumping.current = true; el.current.currentTime = Math.max(0, el.current.currentTime + s); };
+
+  // An end well before the video's length is the browser losing its place, not the end: seen in
+  // the car right after jumping to where the video was. Go back there, from the server this time.
+  const onEnd = () => {
+    const a = el.current;
+    const length = video.duration || a.duration || 0;
+    if (!length || steady.current >= length - 10) return onEnded();
+    earlyEnds.current += 1;
+    note(`audio player ${video.id}: the browser ended it at ${a.currentTime.toFixed(0)}s (its length ${a.duration.toFixed(0)}s) `
+      + `while playing at ${steady.current.toFixed(0)}s of ${length}s; playing on from there (try ${earlyEnds.current})`);
+    if (earlyEnds.current > 2) {
+      setErr('เล่นเสียงต่อไม่ได้ ลองกดย้อนกลับแล้วเปิดใหม่');
+      return undefined;
+    }
+    // Played straight from the server with byte ranges, the browser only reads what it needs.
+    if (src !== `/api/audio/${video.id}`) { setSrc(`/api/audio/${video.id}`); return undefined; }
+    jumping.current = true;
+    a.currentTime = steady.current;
+    a.play().catch(() => setNeedTap(true));
+    return undefined;
+  };
   const mmss = (t) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
 
   if (video?.live) return <div class="audio-view"><p>ไลฟ์สดฟังแบบเสียงอย่างเดียวไม่ได้ กลับมาดูเมื่อรถจอด</p></div>;
@@ -135,7 +175,7 @@ function AudioView({ video, start, posRef, onEnded, onNext }) {
         preload="auto"
         onPlay={() => setPlaying(true)}
         onPause={() => setPlaying(false)}
-        onEnded={onEnded}
+        onEnded={onEnd}
         onError={() => {
           note(`audio player ${video.id}: media error ${el.current?.error?.code ?? '?'} ${el.current?.error?.message ?? ''}`);
           setErr('เล่นเสียงไม่ได้ (ดูรายละเอียดที่ ตั้งค่า > Debug log)');
@@ -160,12 +200,16 @@ function AudioView({ video, start, posRef, onEnded, onNext }) {
 
 export function Player({ id, me }) {
   const [video, setVideo] = useState(() => getQueue().find((v) => v.id === id) || { id, title: '' });
-  const [mode, setMode] = useState('video');
+  // Each driver chooses in Settings whether a video opens with its picture or as sound only.
+  const [mode, setMode] = useState(() => (me?.audioEnabled && me?.profile?.startMode === 'audio' ? 'audio' : 'video'));
   const [useFallback, setUseFallback] = useState(false);
   const posRef = useRef(0);
   const [start, setStart] = useState(0);
 
   useEffect(() => { posRef.current = 0; setStart(0); setUseFallback(false); }, [id]);
+
+  // A live stream has no sound-only mode.
+  useEffect(() => { if (video?.live && mode === 'audio') setMode('video'); }, [video?.live]);
 
   useEffect(() => {
     let alive = true;
@@ -181,7 +225,7 @@ export function Player({ id, me }) {
   };
   const ended = () => {
     endedRef.current = true;
-    reportPlayback({ id, event: 'end', mode: shown });
+    reportPlayback({ id, event: 'end', mode: shown, position: posRef.current, duration: durationRef.current });
     // The driver chooses, in Settings, between the next one and the home page.
     const goOn = mode === 'audio' ? me.profile?.autoplayAudio ?? true : me.profile?.autoplayVideo ?? false;
     if (goOn && next()) return;

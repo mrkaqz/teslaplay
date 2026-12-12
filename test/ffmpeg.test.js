@@ -1,10 +1,13 @@
 // Runs the real ffmpeg conversion and checks that picture and sound cover the same stretch of
 // the source. Skipped where ffmpeg isn't installed; the CI build has it.
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { EventEmitter } from 'node:events';
+import { dirname, join } from 'node:path';
+import { PassThrough } from 'node:stream';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { createDownloads } from '../server/downloads.js';
 import { buildFfmpegArgs, findKeyframe, seekPoint } from '../server/stream.js';
 
 const hasFfmpeg = !spawnSync('ffmpeg', ['-version']).error;
@@ -69,4 +72,58 @@ describe.skipIf(!hasFfmpeg)('ffmpeg output', () => {
       expect(audio.gap).toBeLessThan(0.15);
     }, 60_000);
   }
+});
+
+describe.skipIf(!hasFfmpeg)('audio for the audio-only player', () => {
+  let dir;
+  afterAll(() => rmSync(dir, { recursive: true, force: true }));
+  beforeAll(() => { dir = mkdtempSync(join(tmpdir(), 'tp-audio-')); });
+
+  const probe = (file) => JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-of', 'json', '-show_entries', 'format=format_name,duration:stream=codec_name', file]));
+  // A browser can jump anywhere at once only when the index (moov) comes before the data (mdat).
+  const indexFirst = (file) => { const b = readFileSync(file); return b.indexOf('moov') < b.indexOf('mdat'); };
+  const ready = async (d, id) => {
+    for (let i = 0; i < 200 && d.status(id, 'audio').state !== 'ready'; i++) await new Promise((r) => setTimeout(r, 50));
+    return d.status(id, 'audio');
+  };
+
+  it('turns YouTube-style streaming audio into a file with its index first', async () => {
+    // Like YouTube's m4a: AAC cut into DASH pieces in one file.
+    const src = join(dir, 'src.m4a');
+    execFileSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=40', '-c:a', 'aac', src]);
+    execFileSync('ffmpeg', ['-loglevel', 'error', '-i', src, '-c', 'copy', '-f', 'dash', '-single_file', '1', '-seg_duration', '10', join(dir, 'yt.mpd')]);
+    const ytDlp = (bin, args) => {
+      const proc = new EventEmitter();
+      Object.assign(proc, { stdout: new PassThrough(), stderr: new PassThrough(), kill: () => {} });
+      queueMicrotask(() => {
+        copyFileSync(join(dir, 'yt-stream0.mp4'), join(dirname(args[args.indexOf('-o') + 1]), 'video.m4a'));
+        proc.emit('close', 0);
+      });
+      return proc;
+    };
+    const d = createDownloads({ dir: join(dir, 'cache1'), format: 'f', spawn: ytDlp });
+    d.start('AAAAAAAAAAA', 'audio');
+    expect((await ready(d, 'AAAAAAAAAAA')).state).toBe('ready');
+    const file = d.file('AAAAAAAAAAA', 'audio');
+    const info = probe(file);
+    expect(Number(info.format.duration)).toBeCloseTo(40, 0);
+    expect(info.streams[0].codec_name).toBe('aac');
+    expect(indexFirst(file)).toBe(true);
+  }, 60_000);
+
+  it('takes the sound out of a downloaded video', async () => {
+    const cache = join(dir, 'cache2');
+    execFileSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc=size=160x90:rate=10:duration=20',
+      '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000:duration=20', '-c:v', 'libx264', '-c:a', 'libopus', '-f', 'matroska', join(dir, 'v.mkv')]);
+    const d = createDownloads({ dir: cache, format: 'f', spawn: () => { throw new Error('YouTube must not be asked'); } });
+    mkdirSync(cache);
+    copyFileSync(join(dir, 'v.mkv'), join(cache, 'BBBBBBBBBBB.media'));
+    d.start('BBBBBBBBBBB', 'audio');
+    expect((await ready(d, 'BBBBBBBBBBB')).state).toBe('ready');
+    const file = d.file('BBBBBBBBBBB', 'audio');
+    const info = probe(file);
+    expect(info.streams.map((x) => x.codec_name)).toEqual(['opus']);
+    expect(Number(info.format.duration)).toBeCloseTo(20, 0);
+    expect(indexFirst(file)).toBe(true);
+  }, 60_000);
 });

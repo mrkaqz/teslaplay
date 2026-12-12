@@ -111,6 +111,18 @@ describe('driver profiles', () => {
     expect(m.profiles.find((p) => p.id === ann.id)).toMatchObject({ autoplayVideo: false, autoplayAudio: true });
   });
 
+  it('keeps whether to open as video or audio per driver', async () => {
+    const { me, connect, call } = await setup();
+    const ann = await connect('ann');
+    const bob = await connect('bob', 'new');
+    expect((await me()).profile.startMode).toBe('video');
+    expect((await call('PATCH', `/api/profiles/${bob.id}`, { startMode: 'audio' })).statusCode).toBe(200);
+    expect((await call('PATCH', `/api/profiles/${bob.id}`, { startMode: 'radio' })).statusCode).toBe(400);
+    const m = await me();
+    expect(m.profile).toMatchObject({ name: 'bob', startMode: 'audio' });
+    expect(m.profiles.find((p) => p.id === ann.id).startMode).toBe('video');
+  });
+
   it('signs everyone out when the Google client changes', async () => {
     const { me, connect, call } = await setup();
     await connect('ann');

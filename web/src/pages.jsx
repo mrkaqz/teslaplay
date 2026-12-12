@@ -274,8 +274,20 @@ function AutoplaySettings({ me, onChange }) {
       {label}
     </label>
   );
+  const mode = profile.startMode || 'video';
   return (
     <>
+      {me.audioEnabled && (
+        <>
+          <h2>เปิดคลิปเป็น ({profile.name})</h2>
+          <div class="choice">
+            {[['video', '📺 วิดีโอ'], ['audio', '🎧 เสียงอย่างเดียว']].map(([value, label]) => (
+              <button type="button" key={value} class={`btn ${mode === value ? 'primary' : ''}`} onClick={() => set('startMode', value)}>{label}</button>
+            ))}
+          </div>
+          <p class="muted small">สลับระหว่างดูได้เสมอด้วยปุ่ม 📺/🎧 ในหน้าเล่น และจะเล่นต่อจากจุดเดิม ไลฟ์สดเปิดเป็นวิดีโอเสมอ</p>
+        </>
+      )}
       <h2>เมื่อเล่นจบ ({profile.name})</h2>
       {box('autoplayVideo', 'วิดีโอ: เล่นรายการถัดไปต่อ')}
       {me.audioEnabled && box('autoplayAudio', 'เสียงอย่างเดียว: เล่นรายการถัดไปต่อ')}

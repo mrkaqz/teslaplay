@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events';
-import { existsSync, mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { PassThrough } from 'node:stream';
@@ -33,6 +33,21 @@ function fakeYtDlp() {
 }
 const tick = () => new Promise((r) => setImmediate(r));
 
+// Stands in for ffmpeg rewriting a file: copies the input (after -i) to the output (last argument).
+function fakeRemux(calls = []) {
+  return (bin, args) => {
+    calls.push(args);
+    const proc = new EventEmitter();
+    proc.stderr = new PassThrough();
+    proc.kill = () => {};
+    queueMicrotask(() => {
+      copyFileSync(args[args.indexOf('-i') + 1], args.at(-1));
+      proc.emit('close', 0);
+    });
+    return proc;
+  };
+}
+
 describe('downloads', () => {
   it('reports progress, then keeps the finished file', async () => {
     const dir = tmp();
@@ -63,7 +78,7 @@ describe('downloads', () => {
     const d = createDownloads({ dir: tmp(), format: 'f', spawn: yt.spawn, log: (m) => lines.push(m), label: () => '"Cats"', now: c.now });
     d.start(VID);
     for (const done of [50, 120, 150, 990]) {
-      c.advance(1000);
+      c.advance(4000);
       yt.procs[0].stdout.write(`TP|avc1|${done * 1e4}|${1000 * 1e4}|NA\n`);
       await tick();
     }
@@ -179,6 +194,7 @@ describe('audio download', () => {
     const app = await buildApp({
       cfg: makeCfg({ dataDir: tmp() }), store: store(c.now), logger: false, spawnYtDlp: yt.spawn,
       audioResolve: async () => { throw new Error('should not be called'); },
+      spawnFfmpeg: fakeRemux(),
     });
     const login = await app.inject({ method: 'POST', url: '/api/login', payload: { password: 'pw-123' } });
     const headers = { cookie: `tp_session=${login.cookies.find((x) => x.name === 'tp_session').value}` };
@@ -195,5 +211,112 @@ describe('audio download', () => {
     expect(tail.body).toBe('789');
     expect((await app.inject({ url: `/api/audio/${VID}`, headers: { ...headers, range: 'bytes=99-' } })).statusCode).toBe(416);
     await app.close();
+  });
+});
+
+describe('retries', () => {
+  const failWith = (proc, message) => { proc.stderr.write(`${message}\n`); };
+  const setup = (opts = {}) => {
+    const yt = fakeYtDlp();
+    const waits = [];
+    const lines = [];
+    const d = createDownloads({
+      dir: tmp(), format: 'f', spawn: yt.spawn, log: (m) => lines.push(m), wait: (ms, fn) => waits.push({ ms, fn }), ...opts,
+    });
+    return { yt, waits, lines, d };
+  };
+
+  it('tries again after YouTube refuses the link, and the second try can succeed', async () => {
+    const { yt, waits, lines, d } = setup();
+    d.start(VID);
+    failWith(yt.procs[0], 'ERROR: unable to download video data: HTTP Error 403: Forbidden');
+    await tick();
+    yt.procs[0].finish(1);
+    expect(d.status(VID)).toMatchObject({ state: 'downloading', attempt: 2 });
+    expect(waits.map((w) => w.ms)).toEqual([2000]);
+    expect(lines.at(-1)).toContain('trying again (2 of 3) in 2s');
+    waits.shift().fn();
+    expect(yt.procs).toHaveLength(2);
+    yt.procs[1].finish();
+    expect(d.status(VID).state).toBe('ready');
+  });
+
+  it('gives up after three tries', async () => {
+    const { yt, waits, d } = setup();
+    d.start(VID);
+    for (let i = 0; i < 3; i++) {
+      failWith(yt.procs[i], 'ERROR: HTTP Error 403: Forbidden');
+      await tick();
+      yt.procs[i].finish(1);
+      if (i < 2) waits.shift().fn();
+    }
+    expect(d.status(VID)).toMatchObject({ state: 'error', error: 'ERROR: HTTP Error 403: Forbidden' });
+    expect(yt.procs).toHaveLength(3);
+  });
+
+  it('does not try again when the video cannot be had at all', async () => {
+    const { yt, waits, d } = setup();
+    d.start(VID);
+    failWith(yt.procs[0], 'ERROR: [youtube] BBBBBBBBBBB: Video unavailable');
+    await tick();
+    yt.procs[0].finish(1);
+    expect(d.status(VID).state).toBe('error');
+    expect(waits).toHaveLength(0);
+  });
+
+  it('does not try again for a download that was cancelled while waiting', async () => {
+    const { yt, waits, d } = setup();
+    d.start(VID);
+    failWith(yt.procs[0], 'ERROR: HTTP Error 403: Forbidden');
+    await tick();
+    yt.procs[0].finish(1);
+    d.stop();
+    waits.shift().fn();
+    expect(yt.procs).toHaveLength(1);
+  });
+});
+
+describe('audio files', () => {
+  it('are rewritten so a browser can jump to any time in them', async () => {
+    const calls = [];
+    const yt = fakeYtDlp();
+    const dir = tmp();
+    const d = createDownloads({ dir, format: 'f', spawn: yt.spawn, spawnFfmpeg: fakeRemux(calls) });
+    d.start(VID, 'audio');
+    yt.procs[0].finish(0, 'aac');
+    await tick();
+    expect(calls[0].join(' ')).toContain('-c:a copy -f mp4 -movflags +faststart');
+    expect(d.status(VID, 'audio').state).toBe('ready');
+  });
+
+  it('come from the downloaded video without asking YouTube', async () => {
+    const calls = [];
+    const lines = [];
+    const yt = fakeYtDlp();
+    const dir = tmp();
+    writeFileSync(join(dir, `${VID}.480p.media`), 'video with sound');
+    const d = createDownloads({ dir, format: 'f', spawn: yt.spawn, spawnFfmpeg: fakeRemux(calls), log: (m) => lines.push(m) });
+    d.start(VID, 'audio');
+    await tick();
+    expect(yt.procs).toHaveLength(0);
+    expect(calls[0]).toContain(join(dir, `${VID}.480p.media`));
+    expect(d.status(VID, 'audio').state).toBe('ready');
+    expect(lines[0]).toContain('taken from the downloaded video');
+  });
+
+  it('are downloaded after all when the video cannot give its sound', async () => {
+    const yt = fakeYtDlp();
+    const dir = tmp();
+    writeFileSync(join(dir, `${VID}.media`), 'broken');
+    const broken = () => {
+      const proc = new EventEmitter();
+      proc.stderr = new PassThrough();
+      queueMicrotask(() => proc.emit('close', 1));
+      return proc;
+    };
+    const d = createDownloads({ dir, format: 'f', spawn: yt.spawn, spawnFfmpeg: broken });
+    d.start(VID, 'audio');
+    await tick();
+    expect(yt.procs).toHaveLength(1);
   });
 });

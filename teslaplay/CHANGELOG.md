@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.3.1
+
+- Fixed: audio-only could end by itself and skip to the next video right after switching from video. Audio files are now rewritten so the browser can jump to any time, and an end that comes too early plays on from where it was.
+- Switching to audio-only takes the sound from the downloaded video, without asking YouTube again, and carries on from the same moment. Switching back to video carries on too.
+- New setting for each driver: open clips as video or as audio only.
+- A download that YouTube refuses (HTTP 403) or that drops is tried again by itself, up to 3 times.
+- The log shows fewer progress lines, says where a video finished, and notes the audio player's length and start.
+
 ## 1.3.0
 
 - New setting **Settings → Video quality**: 720p, 480p or 360p, for when the car's or the home connection is slow. It applies to every driver from the next video opened.

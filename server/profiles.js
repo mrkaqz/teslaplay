@@ -2,8 +2,10 @@
 import { randomBytes } from 'node:crypto';
 
 const KEY = 'profiles';
-// What a driver can choose to happen when something ends: go on to the next one, or back home.
-export const AUTOPLAY_DEFAULTS = { autoplayVideo: false, autoplayAudio: true };
+// What each driver chooses in Settings: when something ends, go on to the next one or back
+// home; and whether a video opens with its picture or as sound only.
+export const PLAYBACK_DEFAULTS = { autoplayVideo: false, autoplayAudio: true, startMode: 'video' };
+export const START_MODES = ['video', 'audio'];
 const OLD_TOKEN = 'google_token'; // the single sign-in used before there were profiles
 export const tokenKey = (id) => `${OLD_TOKEN}:${id}`;
 export const newProfileId = () => randomBytes(6).toString('hex');

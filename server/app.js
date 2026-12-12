@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { createAuth } from './auth.js';
 import { createSettings, MIN_PASSWORD } from './settings.js';
 import { createGoogle, GoogleError } from './google.js';
-import { createProfiles, newProfileId, tokenKey, AUTOPLAY_DEFAULTS, PROFILE_ID_RE } from './profiles.js';
+import { createProfiles, newProfileId, tokenKey, PLAYBACK_DEFAULTS, START_MODES, PROFILE_ID_RE } from './profiles.js';
 import { createYouTube, ID_RE, CHANNEL_RE, LIST_RE } from './youtube.js';
 import { createAudio, ytDlpResolver, AUDIO_FORMAT } from './audio.js';
 import { sendMedia } from './sendmedia.js';
@@ -70,6 +70,8 @@ export async function buildApp({ cfg, store, fetch = globalThis.fetch, audioReso
     ytDlpPath: cfg.ytDlpPath,
     maxBytes: (cfg.videoCacheMb || 5000) * 1024 * 1024,
     spawn: spawnYtDlp,
+    ffmpegPath: cfg.ffmpegPath,
+    ...(spawnFfmpeg && { spawnFfmpeg }),
     log,
     now,
     label,
@@ -168,8 +170,9 @@ export async function buildApp({ cfg, store, fetch = globalThis.fetch, audioReso
       name: p.name,
       thumb: p.thumb,
       connected: google.for(p.id).connected(),
-      autoplayVideo: p.autoplayVideo ?? AUTOPLAY_DEFAULTS.autoplayVideo,
-      autoplayAudio: p.autoplayAudio ?? AUTOPLAY_DEFAULTS.autoplayAudio,
+      autoplayVideo: p.autoplayVideo ?? PLAYBACK_DEFAULTS.autoplayVideo,
+      autoplayAudio: p.autoplayAudio ?? PLAYBACK_DEFAULTS.autoplayAudio,
+      startMode: p.startMode ?? PLAYBACK_DEFAULTS.startMode,
     }));
     return {
       google: { configured: google.configured(), connected: !!id && google.for(id).connected() },
@@ -198,7 +201,11 @@ export async function buildApp({ cfg, store, fetch = globalThis.fetch, audioReso
       if (!name || name.length > 40) return reply.code(400).send({ error: 'bad name' });
       Object.assign(patch, { name, named: true });
     }
-    for (const f of Object.keys(AUTOPLAY_DEFAULTS)) if (typeof req.body?.[f] === 'boolean') patch[f] = req.body[f];
+    for (const f of ['autoplayVideo', 'autoplayAudio']) if (typeof req.body?.[f] === 'boolean') patch[f] = req.body[f];
+    if (req.body?.startMode !== undefined) {
+      if (!START_MODES.includes(req.body.startMode)) return reply.code(400).send({ error: 'bad start mode' });
+      patch.startMode = req.body.startMode;
+    }
     if (!Object.keys(patch).length) return reply.code(400).send({ error: 'nothing to change' });
     profiles.update(p.id, patch);
     return { ok: true };
@@ -229,7 +236,7 @@ export async function buildApp({ cfg, store, fetch = globalThis.fetch, audioReso
       start: `opened ${label(id)} in the ${PLAYERS[mode]}${why}, at ${at}`,
       playing: `playing ${label(id)}: ${at}`,
       waiting: `${label(id)} is not moving at ${at}: downloading, paused, buffering or stuck`,
-      end: `finished ${label(id)}`,
+      end: `finished ${label(id)} at ${at}`,
       stop: `closed ${label(id)} at ${at}`,
     };
     if (!Object.hasOwn(line, event)) return reply.code(400).send({ error: 'bad playback report' });
