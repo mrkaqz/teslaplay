@@ -3,7 +3,7 @@ const WORKLET_CODE = `
 class TeslaPlayAudioProcessor extends AudioWorkletProcessor {
   constructor() {
     super();
-    this.cap = 48000 * 12;
+    this.cap = 48000 * 30;
     this.ringL = new Float32Array(this.cap);
     this.ringR = new Float32Array(this.cap);
     this.readIdx = 0;

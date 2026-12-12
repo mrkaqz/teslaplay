@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { insertFrameSorted, pickVideoFrame, supportsWebCodecs } from '../web/src/canvasEngine.js';
+import { insertFrameSorted, pickVideoFrame, shouldHoldDownload, supportsWebCodecs, wantsDecode } from '../web/src/canvasEngine.js';
 
 function fakeFrame(timestamp) {
   let closed = false;
@@ -41,5 +41,19 @@ describe('canvasEngine helpers', () => {
     expect(f2.closed).toBe(false);
     expect(f3.closed).toBe(false);
     expect(q).toEqual([f3]);
+  });
+});
+
+describe('canvas player buffering', () => {
+  it('keeps downloading until audio arrives, however much video is waiting', () => {
+    // ffmpeg puts a fragment's video before its audio: holding here would never start playback.
+    expect(shouldHoldDownload({ hasAudio: true, audioAheadSec: 0, pendingVideo: 5000 })).toBe(false);
+    expect(shouldHoldDownload({ hasAudio: true, audioAheadSec: 4.5, pendingVideo: 0 })).toBe(true);
+    expect(shouldHoldDownload({ hasAudio: false, audioAheadSec: 0, pendingVideo: 200 })).toBe(true);
+  });
+
+  it('decodes only a few frames ahead', () => {
+    expect(wantsDecode(0, 0)).toBe(true);
+    expect(wantsDecode(10, 2)).toBe(false);
   });
 });

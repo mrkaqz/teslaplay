@@ -45,6 +45,16 @@ function extractAvcDescription(trackBox) {
   return new Uint8Array(stream.buffer, 8);
 }
 
+// Decode only a few frames ahead: hardware decoders stall when many frames are held open.
+export const wantsDecode = (decodedFrames, decoderQueue) => decodedFrames + decoderQueue < 12;
+
+// Whether to stop downloading for now. A fragment from ffmpeg holds all of its video before
+// its audio, so this must never depend on the video backlog while audio is still short.
+export function shouldHoldDownload({ hasAudio, audioAheadSec, pendingVideo }) {
+  if (hasAudio) return audioAheadSec >= 4 || (pendingVideo >= 1800 && audioAheadSec >= 1);
+  return pendingVideo >= 150;
+}
+
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 export function createCanvasPlayer({
@@ -55,6 +65,7 @@ export function createCanvasPlayer({
   onState,
   onEnded,
   onError,
+  onLog,
 }) {
   const ctx = canvas.getContext('2d', { alpha: false });
   const AudioCtx = window.AudioContext || window.webkitAudioContext;
@@ -71,6 +82,8 @@ export function createCanvasPlayer({
   let mp4 = null;
 
   const frameQueue = [];
+  let pendingVideo = []; // encoded chunks waiting for the decoder
+  let stallTimer = null;
   let startOffsetSec = Math.max(0, startAt || 0);
   let samplesPlayed = 0;
   let pushedAudioSamples = 0;
@@ -88,6 +101,16 @@ export function createCanvasPlayer({
 
   function clearFrames() {
     while (frameQueue.length) frameQueue.shift()?.close?.();
+  }
+
+  // Moves a few encoded chunks into the decoder as decoded frames get used up.
+  function pumpVideo() {
+    if (!videoDecoder || videoDecoder.state !== 'configured') return;
+    let n = 0;
+    while (n < pendingVideo.length && wantsDecode(frameQueue.length, videoDecoder.decodeQueueSize)) {
+      videoDecoder.decode(pendingVideo[n++]);
+    }
+    if (n) pendingVideo.splice(0, n);
   }
 
   function currentClockSec() {
@@ -142,6 +165,7 @@ export function createCanvasPlayer({
       ctx.drawImage(frame, 0, 0, canvas.width, canvas.height);
       frame.close();
     }
+    pumpVideo();
 
     if (
       streamEnded &&
@@ -168,10 +192,13 @@ export function createCanvasPlayer({
   async function maybeStartPlayback() {
     if (destroyed || audioStarted || !playing) return;
     audioStarted = true;
+    clearTimeout(stallTimer);
+    onLog?.('playback started');
     wallClockStartMs = performance.now();
     if (audioCtx && audioCtx.state === 'suspended') {
       try {
-        await audioCtx.resume();
+        // Without a tap, resume() may never settle, so don't wait on it for long.
+        await Promise.race([audioCtx.resume(), sleep(1500)]);
         onState?.(audioCtx.state === 'running' ? 'playing' : 'needTap');
       } catch {
         onState?.('needTap');
@@ -198,6 +225,8 @@ export function createCanvasPlayer({
     abortCtl?.abort();
     closeDecoders();
     clearFrames();
+    pendingVideo = [];
+    clearTimeout(stallTimer);
     worklet?.port.postMessage({ type: 'flush' });
     if (audioCtx && audioCtx.state === 'running') {
       await audioCtx.suspend().catch(() => {});
@@ -212,10 +241,19 @@ export function createCanvasPlayer({
     let videoTimescale = 1;
     let audioTimescale = 1;
     let basePtsUs = null;
+    let received = 0;
+    let decodedFrames = 0;
+    stallTimer = setTimeout(() => {
+      if (destroyed || myGen !== generation || audioStarted) return;
+      onLog?.(`not started after 15s: ${received} bytes, ${decodedFrames} frames decoded, ${frameQueue.length} ready, `
+        + `${pendingVideo.length} waiting, audio ${hasAudio ? (pushedAudioSamples / sampleRate).toFixed(2) + 's' : 'none'}, `
+        + `video decoder ${videoDecoder?.state}, audio decoder ${audioDecoder?.state}, audio output ${audioCtx?.state}`);
+    }, 15_000);
 
     videoDecoder = new VideoDecoder({
       output: (frame) => {
         if (destroyed || myGen !== generation) { frame.close(); return; }
+        decodedFrames++;
         insertFrameSorted(frameQueue, frame);
         if (!audioStarted && frameQueue.length >= 2 && (!hasAudio || pushedAudioSamples >= sampleRate * 0.15)) {
           maybeStartPlayback();
@@ -284,6 +322,7 @@ export function createCanvasPlayer({
         });
         mp4.setExtractionOptions(aTrack.id, 'audio', { nbSamples: 16 });
       }
+      onLog?.(`stream: ${vTrack.codec} ${vTrack.video.width}x${vTrack.video.height}, audio ${aTrack ? aTrack.codec : 'none'}`);
       mp4.start();
     };
 
@@ -300,7 +339,7 @@ export function createCanvasPlayer({
             if (!s.is_sync) continue;
             seenVideoKey = true;
           }
-          videoDecoder.decode(new EncodedVideoChunk({
+          pendingVideo.push(new EncodedVideoChunk({
             type: s.is_sync ? 'key' : 'delta',
             timestamp: ptsUs,
             duration: durUs,
@@ -316,6 +355,7 @@ export function createCanvasPlayer({
         }
       }
       mp4.releaseUsedSamples(id, samples[samples.length - 1].number);
+      pumpVideo();
     };
 
     try {
@@ -331,11 +371,9 @@ export function createCanvasPlayer({
       let offset = 0;
 
       while (!destroyed && myGen === generation) {
-        if (
-          frameQueue.length >= 40 ||
-          (pushedAudioSamples - samplesPlayed) >= sampleRate * 4 ||
-          videoDecoder.decodeQueueSize >= 24
-        ) {
+        pumpVideo();
+        const audioAheadSec = (pushedAudioSamples - samplesPlayed) / sampleRate;
+        if (shouldHoldDownload({ hasAudio, audioAheadSec, pendingVideo: pendingVideo.length })) {
           await sleep(40);
           continue;
         }
@@ -345,11 +383,17 @@ export function createCanvasPlayer({
         const buf = value.buffer.slice(value.byteOffset, value.byteOffset + value.byteLength);
         buf.fileStart = offset;
         offset += buf.byteLength;
+        received = offset;
         mp4.appendBuffer(buf);
       }
 
       if (destroyed || myGen !== generation) return;
       mp4.flush();
+      while (pendingVideo.length && !destroyed && myGen === generation) {
+        pumpVideo();
+        await sleep(40);
+      }
+      if (destroyed || myGen !== generation) return;
       await Promise.all([
         videoDecoder.state === 'configured' ? videoDecoder.flush() : Promise.resolve(),
         audioDecoder.state === 'configured' && hasAudio ? audioDecoder.flush() : Promise.resolve(),
@@ -393,6 +437,8 @@ export function createCanvasPlayer({
     currentTime,
     destroy() {
       destroyed = true;
+      clearTimeout(stallTimer);
+      pendingVideo = [];
       if (rafId != null) cancelAnimationFrame(rafId);
       abortCtl?.abort();
       closeDecoders();

@@ -42,6 +42,7 @@ export function CanvasVideoView({ id, duration = 0, start, posRef, onEnded, onFa
       },
       onState: (s) => setStatus(s),
       onEnded: () => onEnded?.(),
+      onLog: (m) => note(`canvas player ${id}: ${m}`),
       onError: (e) => {
         note(`canvas player ${id}: ${e?.name || 'Error'}: ${e?.message || e}`);
         setStatus('error');
