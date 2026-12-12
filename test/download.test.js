@@ -133,7 +133,7 @@ describe('downloads', () => {
     expect(res.statusCode).toBe(200);
     expect(spawns[0].join(' ')).toContain(`${VID}.media`);
     await app.close();
-  });
+  }, 20_000); // starts the whole app, which can pass 5s when every test file runs at once
 
   it('the browser waits until the file is ready', async () => {
     const replies = [{ state: 'downloading' }, new Error('offline'), { state: 'none' }, { state: 'merging' }, { state: 'ready' }];

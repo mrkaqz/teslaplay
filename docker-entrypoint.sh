@@ -9,7 +9,10 @@ if [ "$(id -u)" = "0" ]; then
   exec setpriv --reuid=node --regid=node --init-groups "$0" "$@"
 fi
 # yt-dlp has to keep up with YouTube changes, so update it on every start (set YTDLP_AUTO_UPDATE=false to skip).
-if [ "${AUDIO_MODE:-true}" != "false" ] && [ "${YTDLP_AUTO_UPDATE:-true}" != "false" ]; then
+# Both the canvas video player and audio-only mode use it, so skip only when both are turned off.
+uses_ytdlp=true
+if [ "${AUDIO_MODE:-true}" = "false" ] && [ "${VIDEO_STREAM:-true}" = "false" ]; then uses_ytdlp=false; fi
+if [ "$uses_ytdlp" = "true" ] && [ "${YTDLP_AUTO_UPDATE:-true}" != "false" ]; then
   timeout 60 yt-dlp -U 2>&1 || echo "yt-dlp update skipped"
 fi
 exec node --disable-warning=ExperimentalWarning /app/server/index.js
