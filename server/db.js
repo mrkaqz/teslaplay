@@ -31,6 +31,7 @@ export function openStore({ dataDir, secret, now = () => Date.now() }) {
     sAdd: db.prepare('INSERT INTO sessions (id, exp) VALUES (?, ?)'),
     sGet: db.prepare('SELECT exp FROM sessions WHERE id = ?'),
     sDel: db.prepare('DELETE FROM sessions WHERE id = ?'),
+    sTouch: db.prepare('UPDATE sessions SET exp = ? WHERE id = ?'),
     sClear: db.prepare('DELETE FROM sessions'),
     sPurge: db.prepare('DELETE FROM sessions WHERE exp < ?'),
   };
@@ -59,6 +60,8 @@ export function openStore({ dataDir, secret, now = () => Date.now() }) {
     sessionAdd(id, exp) { q.sAdd.run(id, exp); },
     sessionValid(id) { const r = q.sGet.get(id); return !!r && r.exp > now(); },
     sessionDelete(id) { q.sDel.run(id); },
+    sessionExp(id) { return q.sGet.get(id)?.exp || 0; },
+    sessionTouch(id, exp) { q.sTouch.run(exp, id); },
     sessionClear() { q.sClear.run(); },
     close() { db.close(); },
   };

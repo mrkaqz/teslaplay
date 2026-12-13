@@ -123,3 +123,29 @@ describe('wrong PIN lockout', () => {
     expect(clientIp(req({ 'x-forwarded-for': '1.1.1.1' }))).toBe('172.30.32.1');
   });
 });
+
+describe('staying logged in', () => {
+  it('lasts 90 days after the last use, renewed at most once a day', async () => {
+    const { app, c } = await setUp();
+    const cookie = `tp_session=${(await post(app, '/api/login', { password: '246810' })).cookies[0].value}`;
+    const me = () => app.inject({ url: '/api/settings', headers: { cookie } });
+    expect((await me()).headers['set-cookie']).toBeUndefined(); // used the same day: nothing to renew
+    c.advance(89 * DAY);
+    const renewed = await me();
+    expect(renewed.statusCode).toBe(200);
+    expect(renewed.cookies[0]).toMatchObject({ name: 'tp_session', maxAge: 90 * 86400 });
+    expect((await me()).headers['set-cookie']).toBeUndefined();
+    c.advance(89 * DAY);
+    expect((await me()).statusCode).toBe(200);
+    c.advance(91 * DAY);
+    expect((await me()).statusCode).toBe(401);
+  });
+
+  it('still ends on logout', async () => {
+    const { app, c } = await setUp();
+    const cookie = `tp_session=${(await post(app, '/api/login', { password: '246810' })).cookies[0].value}`;
+    c.advance(2 * DAY);
+    await app.inject({ method: 'POST', url: '/api/logout', headers: { cookie } });
+    expect((await app.inject({ url: '/api/settings', headers: { cookie } })).statusCode).toBe(401);
+  });
+});

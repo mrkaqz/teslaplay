@@ -18,7 +18,7 @@ for i in $(seq 1 30); do curl -sf http://127.0.0.1:7540/healthz >/dev/null && br
 curl -sf http://127.0.0.1:7540/healthz
 
 echo "- setup can write to the data folder"
-curl -sf -X POST -H 'content-type: application/json' -d '{"password":"smoke-test-pw"}' http://127.0.0.1:7540/api/setup
+curl -sf -X POST -H 'content-type: application/json' -d '{"password":"13572468"}' http://127.0.0.1:7540/api/setup
 
 echo "- the server does not run as root"
 uid=$(docker exec "$name" sh -c 'for p in /proc/[0-9]*; do tr "\0" " " < $p/cmdline 2>/dev/null | grep -q "^node .*server/index.js" && stat -c %u $p; done' | head -1)

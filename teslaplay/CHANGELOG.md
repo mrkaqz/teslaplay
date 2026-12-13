@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.4.1
+
+- Includes 1.4.0, which was never published: its image failed a check in the build.
+- A car stays logged in as long as it is used at least once every 90 days. Each day it is used pushes the end back to 90 days from then; before, the PIN was asked again 90 days after it was typed, however often the car was used. Logging out in Settings, changing the PIN and `reset_password` still log cars out.
+
 ## 1.4.0
 
 - **Login is now a PIN of 4 to 10 digits, on a big numpad.** It logs in by itself as soon as the last digit is typed, with no button to press. A keyboard works too.

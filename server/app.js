@@ -182,6 +182,7 @@ export async function buildApp({ cfg, store, fetch = globalThis.fetch, audioReso
     if (settings.setupRequired()) return reply.code(403).send({ error: 'Set up the app first' });
     if (path === '/api/login' || path === '/api/logout') return;
     if (!auth.isAuthed(req)) return reply.code(401).send({ error: 'Log in first' });
+    auth.renew(req, reply);
   });
 
   // Fills in a profile's name and picture from its YouTube account, once.

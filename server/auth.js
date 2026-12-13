@@ -2,7 +2,9 @@ import { randomBytes } from 'node:crypto';
 import { safeEqual, sign } from './crypto.js';
 
 export const COOKIE = 'tp_session';
+// A login lasts this long after the last time it was used.
 const SESSION_DAYS = 90;
+const DAY = 86400_000;
 
 export function createAuth({ store, cfg, settings, now = () => Date.now() }) {
   const cookieOpts = {
@@ -24,6 +26,15 @@ export function createAuth({ store, cfg, settings, now = () => Date.now() }) {
     login(request, reply) {
       const id = randomBytes(24).toString('base64url');
       store.sessionAdd(id, now() + SESSION_DAYS * 86400_000);
+      reply.setCookie(COOKIE, toCookie(id), { ...cookieOpts, secure: cfg.cookieSecure ?? request.protocol === 'https' });
+    },
+    // Moves the end of a login in use to 90 days from now, at most once a day.
+    renew(request, reply) {
+      const id = fromCookie(request.cookies[COOKIE]);
+      if (!id) return;
+      const exp = store.sessionExp(id);
+      if (exp <= now() || exp > now() + (SESSION_DAYS - 1) * DAY) return;
+      store.sessionTouch(id, now() + SESSION_DAYS * DAY);
       reply.setCookie(COOKIE, toCookie(id), { ...cookieOpts, secure: cfg.cookieSecure ?? request.protocol === 'https' });
     },
     logout(request, reply) {
