@@ -90,7 +90,7 @@ function AudioView({ video, start, posRef, onEnded, onNext }) {
 
   useEffect(() => {
     const a = el.current;
-    if (!a) return undefined; // live stream: there is no player
+    if (!a) return undefined;
     steady.current = start || 0;
     earlyEnds.current = 0;
     wantPlay.current = true;
@@ -212,8 +212,6 @@ function AudioView({ video, start, posRef, onEnded, onNext }) {
     return undefined;
   };
 
-  if (video?.live) return <div class="audio-view"><p>ไลฟ์สดฟังแบบเสียงอย่างเดียวไม่ได้ กลับมาดูเมื่อรถจอด</p></div>;
-
   const len = video.duration || length;
   const loaded = copy?.ready ? len : Math.max(bufEnd, copy?.pct ? (len * copy.pct) / 100 : 0);
 
@@ -260,8 +258,175 @@ function AudioView({ video, start, posRef, onEnded, onNext }) {
   );
 }
 
+// A live stream's sound, relayed by the server as it airs: a plain <audio> element keeps playing
+// while driving, where the YouTube player stops. It always plays at the live edge: no seeking, and
+// play after a pause joins the live again instead of carrying on from where it stopped.
+const STALL_SEC = 8; // no sound for this long counts as a dropped connection
+const CONNECT_SEC = 30; // the first sound of a connection may take this long (yt-dlp finds the feed)
+const MAX_TRIES = 5; // reconnects in a row before giving up
+const GOOD_SEC = 30; // playing this long resets the count
+
+function LiveAudioView({ video, posRef }) {
+  const el = useRef(null);
+  const [src, setSrc] = useState(null);
+  const [playing, setPlaying] = useState(false);
+  const [needTap, setNeedTap] = useState(false);
+  const [status, setStatus] = useState('กำลังเชื่อมต่อไลฟ์…');
+  const [err, setErr] = useState(null);
+  const [listened, setListened] = useState(0);
+  const want = useRef(true); // the driver wants sound: not paused
+  const tries = useRef(0);
+  const retry = useRef(null);
+  const heard = useRef(false); // whether this connection has given any sound yet
+  const needTapRef = useRef(false);
+  needTapRef.current = needTap;
+  const base = `/api/live-audio/${video.id}`;
+  // A new address each time, so the browser opens a new connection instead of reusing the old one.
+  const connect = () => { heard.current = false; setSrc(`${base}?at=${Date.now()}`); };
+
+  const stop = () => {
+    const a = el.current;
+    if (!a) return;
+    a.pause();
+    a.removeAttribute('src');
+    a.load(); // drops the pause event the line above queued
+    setPlaying(false);
+    setSrc(null);
+  };
+
+  const reconnect = (why, check = false) => {
+    if (retry.current || !want.current) return;
+    tries.current += 1;
+    if (tries.current > MAX_TRIES) {
+      note(`live audio ${video.id}: gave up after ${MAX_TRIES} reconnects (${why})`);
+      stop();
+      setStatus(null);
+      setErr('ฟังไลฟ์ต่อไม่ได้ ลองกดย้อนกลับแล้วเปิดใหม่');
+      return;
+    }
+    note(`live audio ${video.id}: reconnecting (${why}), try ${tries.current}`);
+    setStatus('สัญญาณหลุด กำลังเชื่อมต่อใหม่…');
+    retry.current = setTimeout(async () => {
+      retry.current = null;
+      if (!want.current) return;
+      // The player can't tell why the server refused; ask it, to tell a live that ended.
+      if (check) {
+        try {
+          const ac = new AbortController();
+          const res = await fetch(base, { signal: ac.signal });
+          ac.abort();
+          if (res.status === 410) {
+            note(`live audio ${video.id}: the live has ended`);
+            stop();
+            setStatus(null);
+            setErr('ไลฟ์นี้จบแล้ว');
+            return;
+          }
+        } catch { /* offline: try again anyway */ }
+      }
+      connect();
+    }, 2000);
+  };
+
+  useEffect(() => {
+    want.current = true;
+    tries.current = 0;
+    connect();
+    // Once a second: count the time listened, and notice sound that has stopped coming.
+    let last = -1;
+    let on = null; // the connection being watched
+    let still = 0;
+    let good = 0;
+    let total = 0;
+    const tick = setInterval(() => {
+      const a = el.current;
+      // Waiting on the driver (paused, or a tap to start) is not a dropped connection.
+      if (!a || !want.current || retry.current || !a.getAttribute('src') || needTapRef.current) { still = 0; return; }
+      // A new connection starts its clock from 0.
+      if (a.getAttribute('src') !== on) { on = a.getAttribute('src'); last = -1; still = 0; }
+      if (a.currentTime > last + 0.2) {
+        last = a.currentTime;
+        heard.current = true;
+        still = 0;
+        total += 1;
+        posRef.current = total;
+        setListened(total);
+        setStatus(null);
+        if (++good >= GOOD_SEC) tries.current = 0;
+      } else if (++still >= (heard.current ? STALL_SEC : CONNECT_SEC)) {
+        still = 0;
+        good = 0;
+        reconnect(`no sound for ${heard.current ? STALL_SEC : CONNECT_SEC}s`);
+      }
+    }, 1000);
+    return () => {
+      want.current = false;
+      clearInterval(tick);
+      clearTimeout(retry.current);
+      retry.current = null;
+      stop();
+    };
+  }, [video.id]);
+
+  const toggle = () => {
+    const a = el.current;
+    if (want.current && src) {
+      // Paused: hang up, so nothing old piles up and the server stops relaying.
+      want.current = false;
+      clearTimeout(retry.current);
+      retry.current = null;
+      stop();
+      setStatus(null);
+      return;
+    }
+    want.current = true;
+    tries.current = 0;
+    setErr(null);
+    if (src && a.paused) { a.play().then(() => setNeedTap(false), () => setNeedTap(true)); return; }
+    setStatus('กำลังเชื่อมต่อไลฟ์…');
+    connect();
+  };
+
+  return (
+    <div class="audio-view">
+      <audio
+        ref={el}
+        src={src || undefined}
+        preload="auto"
+        onLoadedMetadata={() => {
+          if (!want.current) return;
+          el.current.play().then(() => setNeedTap(false), () => setNeedTap(true));
+        }}
+        onPlay={() => setPlaying(true)}
+        onPause={() => setPlaying(false)}
+        onEnded={() => { setPlaying(false); reconnect('the stream ended'); }}
+        onError={() => {
+          if (!want.current || !el.current?.getAttribute('src')) return;
+          note(`live audio ${video.id}: media error ${el.current?.error?.code ?? '?'} ${el.current?.error?.message ?? ''}`);
+          reconnect('media error', true);
+        }}
+      />
+      {video.thumb && <img class="cover" src={video.thumb} alt="" referrerpolicy="no-referrer" />}
+      <div class="audio-title">{video.title}</div>
+      <div class="muted">{video.channelTitle}</div>
+      <div class="audio-time"><span class="live-tag">● สด</span> ฟังมาแล้ว {mmss(listened)}</div>
+      <div class="audio-controls">
+        <button class="btn round primary huge" onClick={toggle}>{playing ? '❚❚' : '▶'}</button>
+      </div>
+      {status && !err && <><div class="spinner" /><p class="muted">{status}</p></>}
+      {needTap && !err && <p class="muted">แตะ ▶ เพื่อเริ่มเล่น</p>}
+      {err && <p class="error">{err}</p>}
+    </div>
+  );
+}
+
 export function Player({ id, me }) {
-  const [video, setVideo] = useState(() => getQueue().find((v) => v.id === id) || { id, title: '' });
+  // What the server said about the clip; until then, what the list it was opened from said.
+  const [loaded, setVideo] = useState(null);
+  const listed = getQueue().find((v) => v.id === id);
+  const video = loaded?.id === id ? loaded : listed || { id, title: '' };
+  // Sound only waits to know whether it is a live, which plays another way.
+  const known = loaded?.id === id || !!listed;
   // Each driver chooses in Settings whether a video opens with its picture or as sound only.
   const [mode, setMode] = useState(() => (me?.audioEnabled && me?.profile?.startMode === 'audio' ? 'audio' : 'video'));
   const [useFallback, setUseFallback] = useState(false);
@@ -270,12 +435,9 @@ export function Player({ id, me }) {
 
   useEffect(() => { posRef.current = 0; setStart(0); setUseFallback(false); }, [id]);
 
-  // A live stream has no sound-only mode.
-  useEffect(() => { if (video?.live && mode === 'audio') setMode('video'); }, [video?.live]);
-
   useEffect(() => {
     let alive = true;
-    api(`video/${id}`).then((d) => alive && d.video && setVideo(d.video)).catch(() => {});
+    api(`video/${id}`).then((d) => alive && setVideo(d.video || { id, title: '' }), () => alive && setVideo({ id, title: '' }));
     return () => { alive = false; };
   }, [id]);
 
@@ -302,7 +464,8 @@ export function Player({ id, me }) {
 
   const switchMode = (m) => {
     if (m === mode) return;
-    setStart(posRef.current);
+    // A live always plays at the live edge: there is no place to keep.
+    setStart(video?.live ? 0 : posRef.current);
     setMode(m);
   };
 
@@ -358,7 +521,10 @@ export function Player({ id, me }) {
         ? (useCanvas
           ? <CanvasVideoView key={`c-${id}`} id={id} duration={video.duration} start={start} posRef={posRef} bufferSec={me.bufferSec || 60} onEnded={ended} onFallback={() => { setStart(posRef.current); setUseFallback(true); }} />
           : <IFrameVideoView key={`v-${id}`} id={id} start={start} posRef={posRef} onEnded={ended} />)
-        : <AudioView key={`a-${id}`} video={video} start={start} posRef={posRef} onEnded={ended} onNext={next} />}
+        : !known && !video?.live ? <div class="audio-view"><div class="spinner" /></div>
+        : video?.live
+          ? <LiveAudioView key={`l-${id}`} video={video} posRef={posRef} />
+          : <AudioView key={`a-${id}`} video={video} start={start} posRef={posRef} onEnded={ended} onNext={next} />}
       {mode === 'video' && <div class="video-info"><div class="audio-title">{video.title}</div><div class="muted">{video.channelTitle}</div></div>}
     </div>
   );

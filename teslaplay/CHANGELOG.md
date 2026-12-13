@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.3.5
+
+- A live stream can be heard sound-only (🎧), so it keeps playing while driving, when the YouTube player stops. The server relays the live sound as it airs, and the car plays it like a radio station. It always plays at the live edge, with no seek bar. Play after a pause joins the live again. If the sound stops for 8 seconds, it reconnects by itself, up to 5 times in a row. The "open clips as" setting in Settings now applies to live streams too.
+
 ## 1.3.4
 
 - Audio-only starts at once, playing straight from the server. The whole file loads into the car in the background ("กำลังโหลดลงเครื่อง N% (ระหว่างนี้ฟังได้เลย)"), then playback moves onto that copy at the same moment, playing or paused as it was. Before, nothing played until the whole file had loaded.

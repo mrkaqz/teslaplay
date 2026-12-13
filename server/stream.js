@@ -58,12 +58,13 @@ export function findKeyframe(file, sec, ffmpegPath = 'ffmpeg') {
   });
 }
 
-// variant() tells cached stream URLs of one quality from another.
-export function createVideoStream({ resolve, variant = () => '', spawn = nodeSpawn, ffmpegPath = 'ffmpeg', now = () => Date.now(), log = () => {}, localFile = () => null, label = (id) => id, keyframe = findKeyframe }) {
+// Stream URLs from yt-dlp, kept until shortly before YouTube expires them. variant() tells
+// cached URLs of one quality from another.
+export function createUrlCache({ resolve, variant = () => '', now = () => Date.now() }) {
   const cache = new Map(); // id -> { urls, exp }
   const inflight = new Map();
 
-  async function urlsFor(id, fresh = false) {
+  return async function urlsFor(id, fresh = false) {
     const key = `${id}|${variant()}`;
     const hit = cache.get(key);
     if (!fresh && hit && hit.exp > now()) return hit.urls;
@@ -77,71 +78,76 @@ export function createVideoStream({ resolve, variant = () => '', spawn = nodeSpa
     }).finally(() => inflight.delete(key));
     inflight.set(key, p);
     return p;
-  }
+  };
+}
 
-  function startFfmpeg(urls, startSec, request) {
-    return new Promise((resolveStart, rejectStart) => {
-      const proc = spawn(ffmpegPath, buildFfmpegArgs(urls, startSec), {
-        stdio: ['ignore', 'pipe', 'pipe'],
-      });
-      let started = false;
-      let closed = false;
-      let errText = '';
-      const out = new PassThrough();
-      let sent = 0;
-      const t0 = now();
-      let reportEnd;
-      const ended = new Promise((r) => { reportEnd = r; });
-
-      let exited = null; // { code, signal } once ffmpeg has stopped
-      proc.on?.('exit', (code, signal) => { exited = { code, signal }; });
-      const kill = () => {
-        if (!closed && !exited) {
-          closed = true;
-          try { proc.kill?.('SIGKILL'); } catch { /* ignore */ }
-        }
-      };
-      request.raw.on('close', kill);
-
-      proc.stderr?.on('data', (d) => {
-        if (errText.length < 1024) errText += String(d);
-      });
-
-      proc.on('error', (err) => {
-        if (!started) rejectStart(err);
-        else out.destroy(err);
-      });
-
-      proc.stdout.on('data', (chunk) => {
-        if (!started) {
-          started = true;
-          resolveStart({ out, kill, ended });
-        }
-        sent += chunk.length;
-        if (!out.write(chunk)) {
-          proc.stdout.pause();
-          out.once('drain', () => proc.stdout.resume());
-        }
-      });
-
-      // Whether the stream ended well is known only once ffmpeg has stopped: a stream cut short
-      // must break the connection, so the player doesn't take it for the end of the video.
-      proc.on('close', (code, signal) => {
-        request.raw.off?.('close', kill);
-        exited ||= { code, signal };
-        const failed = !closed && (exited.code || exited.signal);
-        const why = closed ? 'closed by the browser'
-          : failed ? `ffmpeg stopped (${errText.trim().split('\n').pop() || exited.signal || `code ${exited.code}`})` : 'sent to the end';
-        if (!started) {
-          rejectStart(new Error(errText.trim() || `ffmpeg exited with code ${code}`));
-          return;
-        }
-        reportEnd({ mb: sent / 1e6, why, secs: Math.round((now() - t0) / 1000) });
-        if (failed) out.destroy(new Error(why));
-        else out.end();
-      });
+export function runFfmpeg({ spawn = nodeSpawn, ffmpegPath = 'ffmpeg', now = () => Date.now(), args, request }) {
+  return new Promise((resolveStart, rejectStart) => {
+    const proc = spawn(ffmpegPath, args, {
+      stdio: ['ignore', 'pipe', 'pipe'],
     });
-  }
+    let started = false;
+    let closed = false;
+    let errText = '';
+    const out = new PassThrough();
+    let sent = 0;
+    const t0 = now();
+    let reportEnd;
+    const ended = new Promise((r) => { reportEnd = r; });
+
+    let exited = null; // { code, signal } once ffmpeg has stopped
+    proc.on?.('exit', (code, signal) => { exited = { code, signal }; });
+    const kill = () => {
+      if (!closed && !exited) {
+        closed = true;
+        try { proc.kill?.('SIGKILL'); } catch { /* ignore */ }
+      }
+    };
+    request.raw.on('close', kill);
+
+    proc.stderr?.on('data', (d) => {
+      if (errText.length < 1024) errText += String(d);
+    });
+
+    proc.on('error', (err) => {
+      if (!started) rejectStart(err);
+      else out.destroy(err);
+    });
+
+    proc.stdout.on('data', (chunk) => {
+      if (!started) {
+        started = true;
+        resolveStart({ out, kill, ended });
+      }
+      sent += chunk.length;
+      if (!out.write(chunk)) {
+        proc.stdout.pause();
+        out.once('drain', () => proc.stdout.resume());
+      }
+    });
+
+    // Whether the stream ended well is known only once ffmpeg has stopped: a stream cut short
+    // must break the connection, so the player doesn't take it for the end of the video.
+    proc.on('close', (code, signal) => {
+      request.raw.off?.('close', kill);
+      exited ||= { code, signal };
+      const failed = !closed && (exited.code || exited.signal);
+      const why = closed ? 'closed by the browser'
+        : failed ? `ffmpeg stopped (${errText.trim().split('\n').pop() || exited.signal || `code ${exited.code}`})` : 'sent to the end';
+      if (!started) {
+        rejectStart(new Error(errText.trim() || `ffmpeg exited with code ${code}`));
+        return;
+      }
+      reportEnd({ mb: sent / 1e6, why, secs: Math.round((now() - t0) / 1000) });
+      if (failed) out.destroy(new Error(why));
+      else out.end();
+    });
+  });
+}
+
+export function createVideoStream({ resolve, variant = () => '', spawn = nodeSpawn, ffmpegPath = 'ffmpeg', now = () => Date.now(), log = () => {}, localFile = () => null, label = (id) => id, keyframe = findKeyframe }) {
+  const urlsFor = createUrlCache({ resolve, variant, now });
+  const startFfmpeg = (urls, startSec, request) => runFfmpeg({ spawn, ffmpegPath, now, args: buildFfmpegArgs(urls, startSec), request });
 
   return {
     async handle(request, reply) {
@@ -179,6 +185,60 @@ export function createVideoStream({ resolve, variant = () => '', spawn = nodeSpa
       reply.header('cache-control', 'private, no-store');
       // Where the stream really begins, so the player's clock and progress bar are right.
       if (file) reply.header('x-start-sec', String(from));
+      return reply.send(stream.out);
+    },
+  };
+}
+
+// A live stream's sound, relayed as it airs: yt-dlp gives the live HLS address and ffmpeg passes
+// the AAC on unchanged, as one endless stream a plain <audio> element plays like a radio station.
+// The sound-only format, or else the muxed one with the least picture that still has good sound.
+export const LIVE_AUDIO_FORMAT = 'bestaudio/best[height<=360]/best';
+
+export function buildLiveAudioArgs(url) {
+  return [
+    '-hide_banner', '-loglevel', 'error',
+    // A few segments back from the live edge, so there is sound at once.
+    '-live_start_index', '-3',
+    '-i', url,
+    '-vn', '-map', '0:a:0',
+    '-c:a', 'copy',
+    '-f', 'adts',
+    'pipe:1',
+  ];
+}
+
+export function createLiveAudio({ resolve, spawn = nodeSpawn, ffmpegPath = 'ffmpeg', now = () => Date.now(), log = () => {}, label = (id) => id }) {
+  const urlsFor = createUrlCache({ resolve, now });
+  const start = (urls, request) => runFfmpeg({ spawn, ffmpegPath, now, args: buildLiveAudioArgs(urls[0]), request });
+
+  return {
+    async handle(request, reply) {
+      const { id } = request.params;
+      if (!ID_RE.test(id)) return reply.code(400).send({ error: 'bad video id' });
+      let stream;
+      try {
+        // A live that has ended is an ordinary video now, with no live feed to relay.
+        const urls = await urlsFor(id, false);
+        if (!/\.m3u8|hls_playlist/.test(urls[0])) {
+          log(`live audio ${label(id)}: not live any more`);
+          return reply.code(410).send({ error: 'this live stream has ended' });
+        }
+        try {
+          stream = await start(urls, request);
+        } catch (first) {
+          log(`live audio ${label(id)} failed, retrying with a new URL: ${first.message}`);
+          stream = await start(await urlsFor(id, true), request);
+        }
+      } catch (e) {
+        log(`live audio ${label(id)} failed: ${e.message}`);
+        return reply.code(502).send({ error: 'could not play this live stream' });
+      }
+      log(`live audio ${label(id)} started`);
+      stream.ended.then(({ mb, why, secs }) => log(`live audio ${label(id)} ended after ${mb.toFixed(1)} MB in ${Math.round(secs / 60)} min: ${why}`));
+      reply.code(200);
+      reply.header('content-type', 'audio/aac');
+      reply.header('cache-control', 'private, no-store');
       return reply.send(stream.out);
     },
   };

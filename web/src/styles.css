@@ -84,6 +84,7 @@ main { padding: 8px 24px 60px; max-width: 1900px; margin: 0 auto; }
 .audio-seek .scrubber { flex: 1; }
 .audio-seek .time-label { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .audio-note { font-size: 14px; }
+.live-tag { background: var(--accent); color: #fff; border-radius: 6px; padding: 1px 8px; font-size: 15px; font-weight: 700; margin-right: 6px; vertical-align: middle; }
 .scrubber::-webkit-slider-runnable-track { height: 6px; border-radius: 3px; background: var(--track, var(--panel2)); }
 .scrubber::-moz-range-track { height: 6px; border-radius: 3px; background: var(--track, var(--panel2)); }
 .scrubber::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; width: 18px; height: 18px; margin-top: -6px; border-radius: 50%; background: var(--accent); border: none; }

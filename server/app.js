@@ -12,13 +12,14 @@ import { createProfiles, newProfileId, tokenKey, PLAYBACK_DEFAULTS, START_MODES,
 import { createYouTube, ID_RE, CHANNEL_RE, LIST_RE } from './youtube.js';
 import { createAudio, ytDlpResolver, AUDIO_FORMAT } from './audio.js';
 import { sendMedia } from './sendmedia.js';
-import { createVideoStream, ytDlpVideoResolver, videoFormat, VIDEO_QUALITIES, BUFFER_CHOICES } from './stream.js';
+import { createVideoStream, createLiveAudio, LIVE_AUDIO_FORMAT, ytDlpVideoResolver, videoFormat, VIDEO_QUALITIES, BUFFER_CHOICES } from './stream.js';
+import { createYtDlpResolver } from './ytdlp.js';
 import { createDownloads } from './downloads.js';
 import { createDebugLog } from './debuglog.js';
 import { createHistory, WATCH_WEIGHT } from './history.js';
 
-// deps lets tests swap in fakes: { store, fetch, audioResolve, videoResolve, spawnFfmpeg, now, staticDir }
-export async function buildApp({ cfg, store, fetch = globalThis.fetch, audioResolve, videoResolve, spawnFfmpeg, spawnYtDlp, now, staticDir, logger = true, debug = createDebugLog() }) {
+// deps lets tests swap in fakes: { store, fetch, audioResolve, videoResolve, liveResolve, spawnFfmpeg, now, staticDir }
+export async function buildApp({ cfg, store, fetch = globalThis.fetch, audioResolve, videoResolve, liveResolve, spawnFfmpeg, spawnYtDlp, now, staticDir, logger = true, debug = createDebugLog() }) {
   const log = (message) => debug.add(message);
   // No line per request: the app polls every second and it would bury what matters.
   const app = Fastify({ logger: logger && { level: 'warn' }, trustProxy: true });
@@ -80,6 +81,15 @@ export async function buildApp({ cfg, store, fetch = globalThis.fetch, audioReso
     localFile: downloads.file,
     resolve: videoResolve || ytDlpVideoResolver({ ytDlpPath: cfg.ytDlpPath, log, quality }),
     variant: quality,
+    spawn: spawnFfmpeg,
+    ffmpegPath: cfg.ffmpegPath,
+    now,
+    log,
+    label,
+  });
+
+  const liveAudio = createLiveAudio({
+    resolve: liveResolve || createYtDlpResolver({ ytDlpPath: cfg.ytDlpPath, log, format: LIVE_AUDIO_FORMAT }),
     spawn: spawnFfmpeg,
     ffmpegPath: cfg.ffmpegPath,
     now,
@@ -375,6 +385,12 @@ export async function buildApp({ cfg, store, fetch = globalThis.fetch, audioReso
     if (!cfg.audioEnabled) return reply.code(404).send({ error: 'audio mode is off' });
     const file = ID_RE.test(req.params.id) && downloads.file(req.params.id, 'audio');
     return file ? sendMedia(req, reply, file) : audio.handle(req, reply);
+  });
+
+  // A live stream's sound as it airs.
+  app.get('/api/live-audio/:id', async (req, reply) => {
+    if (!cfg.audioEnabled) return reply.code(404).send({ error: 'audio mode is off' });
+    return liveAudio.handle(req, reply);
   });
 
   // ---- download before playing ----
