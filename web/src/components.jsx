@@ -32,7 +32,8 @@ export function ErrorBox({ error }) {
 
 export function VideoGrid({ videos, emptyText = 'ไม่มีวิดีโอ', shorts = false }) {
   if (!videos?.length) return <div class="center muted">{emptyText}</div>;
-  const open = (i) => { setQueue(videos.slice(i)); go(`/watch/${videos[i].id}`); };
+  // The whole list, so the player can go back as well as on.
+  const open = (i) => { setQueue(videos); go(`/watch/${videos[i].id}`); };
   return (
     <div class={shorts ? 'grid shorts' : 'grid'}>
       {videos.map((v, i) => (

@@ -15,4 +15,9 @@ export function useRoute() {
   return route;
 }
 
-export const go = (path) => { location.hash = path; };
+// replace: move on without adding a step to the browser's history, so Back leaves the player
+// for the page it was opened from, however many videos played in between.
+export const go = (path, { replace = false } = {}) => {
+  if (replace) location.replace(`#${path}`);
+  else location.hash = path;
+};

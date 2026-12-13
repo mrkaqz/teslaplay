@@ -217,12 +217,18 @@ export function Player({ id, me }) {
     return () => { alive = false; };
   }, [id]);
 
+  // The list the video was opened from: previous and next move along it.
+  const queue = getQueue();
+  const at = queue.findIndex((v) => v.id === id);
+  const prevVideo = at > 0 ? queue[at - 1] : null;
+  const nextVideo = at >= 0 ? queue[at + 1] || null : null;
+  const openVideo = (v) => go(`/watch/${v.id}`, { replace: true });
   const next = () => {
-    const q = getQueue();
-    const i = q.findIndex((v) => v.id === id);
-    if (i >= 0 && q[i + 1]) go(`/watch/${q[i + 1].id}`);
-    return i >= 0 && !!q[i + 1];
+    if (nextVideo) openVideo(nextVideo);
+    return !!nextVideo;
   };
+  // Back to the page the player was opened from; straight home if it was opened directly.
+  const back = () => (history.length > 1 ? history.back() : go('/'));
   const ended = () => {
     endedRef.current = true;
     reportPlayback({ id, event: 'end', mode: shown, position: posRef.current, duration: durationRef.current });
@@ -273,7 +279,12 @@ export function Player({ id, me }) {
   return (
     <div class="player">
       <div class="modebar">
-        <button class="btn" onClick={() => history.back()}>← กลับ</button>
+        <div class="nav">
+          <button class="btn" onClick={back} title="กลับไปหน้าที่เปิดมา">← กลับ</button>
+          <button class="btn" onClick={() => go('/')} title="หน้าแรก">🏠 หน้าแรก</button>
+          <button class="btn" disabled={!prevVideo} onClick={() => openVideo(prevVideo)} title={prevVideo?.title || 'ไม่มีคลิปก่อนหน้า'}>⏮ ก่อนหน้า</button>
+          <button class="btn" disabled={!nextVideo} onClick={() => openVideo(nextVideo)} title={nextVideo?.title || 'ไม่มีคลิปถัดไป'}>⏭ ถัดไป</button>
+        </div>
         <div class="seg">
           <button class={`btn ${mode === 'video' ? 'primary' : ''}`} onClick={() => switchMode('video')}>📺 วิดีโอ</button>
           {me.audioEnabled && (

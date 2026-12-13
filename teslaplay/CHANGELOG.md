@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.3.3
+
+- The player has 🏠 หน้าแรก, ⏮ ก่อนหน้า and ⏭ ถัดไป buttons next to ← กลับ. Previous and next follow the list the clip was opened from.
+- ← กลับ now returns to the page the clip was opened from, even after several clips played one after another. Before, it went back one clip at a time.
+
 ## 1.3.2
 
 - The canvas player loads ahead: 1 minute by default, set in Settings → โหลดล่วงหน้า (30 s to 3 min). Before, it held only about 4 seconds.
