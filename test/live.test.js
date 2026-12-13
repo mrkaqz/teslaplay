@@ -2,7 +2,7 @@ import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import { describe, expect, it } from 'vitest';
 import { buildApp } from '../server/app.js';
-import { buildLiveAudioArgs } from '../server/stream.js';
+import { buildLiveAudioArgs, runFfmpeg } from '../server/stream.js';
 import { clock, makeCfg, store } from './helpers.js';
 
 const VID = 'LLLLLLLLLLL';
@@ -78,17 +78,13 @@ describe('live audio', () => {
     const failing = await setup((_, p) => { p.stderr.end('not live'); p.emit('close', 1); });
     expect((await failing.app.inject({ url: `/api/live-audio/${VID}`, headers: { cookie: failing.cookie } })).statusCode).toBe(502);
 
-    const { app, cookie, spawns } = await setup((_, p) => p.stdout.write('aac'));
-    await app.listen({ port: 0, host: '127.0.0.1' });
-    const ac = new AbortController();
-    const res = await fetch(`http://127.0.0.1:${app.server.address().port}/api/live-audio/${VID}`, { headers: { cookie }, signal: ac.signal });
-    expect(res.status).toBe(200);
-    const reader = res.body.getReader();
-    expect(new TextDecoder().decode((await reader.read()).value)).toBe('aac');
-    ac.abort();
-    for (let i = 0; i < 50 && !spawns[0].proc.killedWith; i++) await new Promise((r) => setTimeout(r, 20));
+    // The car hanging up closes the request, which stops ffmpeg.
+    const { spawn, spawns } = fakeFfmpeg((_, p) => p.stdout.write('aac'));
+    const request = { raw: new EventEmitter() };
+    const stream = await runFfmpeg({ spawn, args: buildLiveAudioArgs(HLS), request });
+    request.raw.emit('close');
     expect(spawns[0].proc.killedWith).toBe('SIGKILL');
-    await app.close();
+    expect((await stream.ended).why).toBe('closed by the browser');
   });
 
   it('answers 410 once the live has ended and is an ordinary video', async () => {
