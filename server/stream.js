@@ -7,6 +7,8 @@ import { createYtDlpResolver } from './ytdlp.js';
 
 // Picture heights a driver can choose in Settings; lower ones suit a slow connection.
 export const VIDEO_QUALITIES = [720, 480, 360];
+// How many seconds the canvas player loads ahead of what is playing.
+export const BUFFER_CHOICES = [30, 60, 120, 180];
 export const DEFAULT_QUALITY = 720;
 export const videoFormat = (height = DEFAULT_QUALITY) => (
   `bestvideo[height<=${height}][vcodec^=avc1]+bestaudio[acodec=opus]/` +
@@ -86,9 +88,15 @@ export function createVideoStream({ resolve, variant = () => '', spawn = nodeSpa
       let closed = false;
       let errText = '';
       const out = new PassThrough();
+      let sent = 0;
+      const t0 = now();
+      let reportEnd;
+      const ended = new Promise((r) => { reportEnd = r; });
 
+      let exited = null; // { code, signal } once ffmpeg has stopped
+      proc.on?.('exit', (code, signal) => { exited = { code, signal }; });
       const kill = () => {
-        if (!closed) {
+        if (!closed && !exited) {
           closed = true;
           try { proc.kill?.('SIGKILL'); } catch { /* ignore */ }
         }
@@ -107,27 +115,30 @@ export function createVideoStream({ resolve, variant = () => '', spawn = nodeSpa
       proc.stdout.on('data', (chunk) => {
         if (!started) {
           started = true;
-          resolveStart({ out, kill });
+          resolveStart({ out, kill, ended });
         }
+        sent += chunk.length;
         if (!out.write(chunk)) {
           proc.stdout.pause();
           out.once('drain', () => proc.stdout.resume());
         }
       });
 
-      proc.stdout.on('end', () => {
-        if (started) out.end();
-      });
-
-      proc.on('close', (code) => {
+      // Whether the stream ended well is known only once ffmpeg has stopped: a stream cut short
+      // must break the connection, so the player doesn't take it for the end of the video.
+      proc.on('close', (code, signal) => {
         request.raw.off?.('close', kill);
+        exited ||= { code, signal };
+        const failed = !closed && (exited.code || exited.signal);
+        const why = closed ? 'closed by the browser'
+          : failed ? `ffmpeg stopped (${errText.trim().split('\n').pop() || exited.signal || `code ${exited.code}`})` : 'sent to the end';
         if (!started) {
           rejectStart(new Error(errText.trim() || `ffmpeg exited with code ${code}`));
-        } else if (code && !closed) {
-          out.destroy(new Error(errText.trim() || `ffmpeg exited with code ${code}`));
-        } else {
-          out.end();
+          return;
         }
+        reportEnd({ mb: sent / 1e6, why, secs: Math.round((now() - t0) / 1000) });
+        if (failed) out.destroy(new Error(why));
+        else out.end();
       });
     });
   }
@@ -161,6 +172,7 @@ export function createVideoStream({ resolve, variant = () => '', spawn = nodeSpa
         return reply.code(502).send({ error: 'could not stream this video' });
       }
 
+      stream.ended.then(({ mb, why, secs }) => log(`video stream ${label(id)} ended after ${mb.toFixed(1)} MB in ${secs}s: ${why}`));
       log(`video stream ${label(id)} started at ${startSec}s${from < startSec ? ` (keyframe at ${from.toFixed(1)}s)` : ''} from ${file ? 'the downloaded file' : 'YouTube'}`);
       reply.code(200);
       reply.header('content-type', 'video/mp4');

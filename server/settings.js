@@ -33,7 +33,7 @@ export function createSettings({ cfg, store }) {
     audioEnabled: !!cfg.fromEnv?.audio,
     videoStreamEnabled: !!cfg.fromEnv?.video,
   };
-  const FIELDS = ['googleClientId', 'googleClientSecret', 'audioEnabled', 'videoStreamEnabled', 'videoQuality'];
+  const FIELDS = ['googleClientId', 'googleClientSecret', 'audioEnabled', 'videoStreamEnabled', 'videoQuality', 'bufferSec'];
   const read = () => store.getSecret(KEY) || {};
   const apply = () => {
     const saved = read();
@@ -65,6 +65,7 @@ export function createSettings({ cfg, store }) {
       audioEnabled: cfg.audioEnabled !== false,
       videoStreamEnabled: cfg.videoStreamEnabled !== false,
       videoQuality: cfg.videoQuality || 720,
+      bufferSec: cfg.bufferSec || 60,
     }),
   };
 }

@@ -12,7 +12,7 @@ import { createProfiles, newProfileId, tokenKey, PLAYBACK_DEFAULTS, START_MODES,
 import { createYouTube, ID_RE, CHANNEL_RE, LIST_RE } from './youtube.js';
 import { createAudio, ytDlpResolver, AUDIO_FORMAT } from './audio.js';
 import { sendMedia } from './sendmedia.js';
-import { createVideoStream, ytDlpVideoResolver, videoFormat, VIDEO_QUALITIES } from './stream.js';
+import { createVideoStream, ytDlpVideoResolver, videoFormat, VIDEO_QUALITIES, BUFFER_CHOICES } from './stream.js';
 import { createDownloads } from './downloads.js';
 import { createDebugLog } from './debuglog.js';
 import { createHistory, WATCH_WEIGHT } from './history.js';
@@ -180,6 +180,7 @@ export async function buildApp({ cfg, store, fetch = globalThis.fetch, audioReso
       profiles: list,
       quota: ytFor(id).quota(),
       audioEnabled: cfg.audioEnabled,
+      bufferSec: BUFFER_CHOICES.includes(cfg.bufferSec) ? cfg.bufferSec : 60,
       videoStreamEnabled: cfg.videoStreamEnabled,
     };
   });
@@ -269,6 +270,11 @@ export async function buildApp({ cfg, store, fetch = globalThis.fetch, audioReso
       if (!VIDEO_QUALITIES.includes(body.videoQuality)) return reply.code(400).send({ error: 'bad video quality' });
       patch.videoQuality = body.videoQuality;
       log(`video quality: up to ${body.videoQuality}p`);
+    }
+    if (body.bufferSec !== undefined) {
+      if (!BUFFER_CHOICES.includes(body.bufferSec)) return reply.code(400).send({ error: 'bad buffer length' });
+      patch.bufferSec = body.bufferSec;
+      log(`canvas player loads ${body.bufferSec}s ahead`);
     }
     if (body.newPassword) {
       if (settings.locked.password) return reply.code(400).send({ error: 'Password is set by APP_PASSWORD' });

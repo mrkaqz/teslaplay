@@ -85,6 +85,9 @@ describe('video stream', () => {
     expect(resolves).toBe(2);
     expect(spawns).toHaveLength(2);
     expect(spawns[1].args).toContain('12.3');
+    // How much was sent and why it ended, to tell a dropped connection from the end.
+    const debug = (await app.inject({ url: '/api/debug', headers: { cookie } })).json().text;
+    expect(debug).toMatch(/video stream .*BBBBBBBBBBB.* ended after 0\.0 MB in \d+s: sent to the end/);
   });
 
   it('returns 404 when videoStreamEnabled is false', async () => {

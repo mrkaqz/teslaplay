@@ -79,3 +79,19 @@ describe('video quality', () => {
     await again.close();
   });
 });
+
+describe('buffer length', () => {
+  it('is chosen in Settings, refused when not offered, and given to the player', async () => {
+    const app = await buildApp({ cfg: makeCfg({ dataDir: tmp() }), store: store(clock().now), logger: false });
+    const login = await app.inject({ method: 'POST', url: '/api/login', payload: { password: 'pw-123' } });
+    const headers = { cookie: `tp_session=${login.cookies.find((x) => x.name === 'tp_session').value}` };
+    const post = (payload) => app.inject({ method: 'POST', url: '/api/settings', payload, headers });
+    expect((await app.inject({ url: '/api/settings', headers })).json().bufferSec).toBe(60);
+    expect((await app.inject({ url: '/api/me', headers })).json().bufferSec).toBe(60);
+    expect((await post({ bufferSec: 45 })).statusCode).toBe(400);
+    expect((await post({ bufferSec: '120' })).statusCode).toBe(400);
+    expect((await post({ bufferSec: 120 })).json().bufferSec).toBe(120);
+    expect((await app.inject({ url: '/api/me', headers })).json().bufferSec).toBe(120);
+    await app.close();
+  });
+});

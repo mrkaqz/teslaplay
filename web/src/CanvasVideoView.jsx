@@ -17,7 +17,7 @@ const mmss = (t) => {
     : `${m}:${String(r).padStart(2, '0')}`;
 };
 
-export function CanvasVideoView({ id, duration = 0, start, posRef, onEnded, onFallback }) {
+export function CanvasVideoView({ id, duration = 0, start, posRef, bufferSec = 60, onEnded, onFallback }) {
   const stageRef = useRef(null);
   const canvasRef = useRef(null);
   const engineRef = useRef(null);
@@ -25,6 +25,7 @@ export function CanvasVideoView({ id, duration = 0, start, posRef, onEnded, onFa
   const [status, setStatus] = useState('downloading');
   const [progress, setProgress] = useState(null);
   const [time, setTime] = useState(start || 0);
+  const [loaded, setLoaded] = useState(0); // seconds into the video loaded so far
   const [scrub, setScrub] = useState(null);
   const [errMsg, setErrMsg] = useState(null);
   const [isFs, setIsFs] = useState(false);
@@ -74,6 +75,8 @@ export function CanvasVideoView({ id, duration = 0, start, posRef, onEnded, onFa
         onLog: (m) => note(`canvas player ${id}: ${m}`),
         onError: fail,
         getSyncMs: () => syncRef.current,
+        bufferSec,
+        onBuffer: setLoaded,
       });
       engineRef.current = engine;
     };
@@ -111,6 +114,8 @@ export function CanvasVideoView({ id, duration = 0, start, posRef, onEnded, onFa
 
   const shownTime = scrub ?? time;
   const maxDur = duration > 0 ? duration : Math.max(100, Math.ceil(shownTime));
+  const playedPct = Math.min(100, (100 * shownTime) / maxDur);
+  const loadedPct = Math.max(playedPct, Math.min(100, (100 * loaded) / maxDur));
 
   return (
     <div class="video video-stage" ref={stageRef}>
@@ -162,6 +167,8 @@ export function CanvasVideoView({ id, duration = 0, start, posRef, onEnded, onFa
         <button class="btn" onClick={() => seekTo(shownTime + 30)}>+30</button>
         <input
           class="scrubber"
+          // One bar: played in red, loaded ahead in grey, like YouTube's.
+          style={{ '--track': `linear-gradient(to right, var(--accent) ${playedPct}%, var(--loaded) ${playedPct}%, var(--loaded) ${loadedPct}%, var(--panel2) ${loadedPct}%)` }}
           type="range"
           min={0}
           max={maxDur}

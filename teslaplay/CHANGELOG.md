@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.3.2
+
+- The canvas player loads ahead: 1 minute by default, set in Settings → โหลดล่วงหน้า (30 s to 3 min). Before, it held only about 4 seconds.
+- When the connection drops, or nothing arrives for 8 seconds, playback carries on from what is loaded while a new connection joins on at the next keyframe. The picture no longer goes blank.
+- If what is loaded runs out, the player waits until 3 seconds are loaded, then plays on, instead of stuttering or starting over.
+- The seek bar shows how far ahead is loaded, in grey on the same bar.
+- The log records how much each video stream sent and why it ended.
+
 ## 1.3.1
 
 - Fixed: audio-only could end by itself and skip to the next video right after switching from video. Audio files are now rewritten so the browser can jump to any time, and an end that comes too early plays on from where it was.

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { endedEarly, insertFrameSorted, outputDelaySec, pickVideoFrame, shouldHoldDownload, supportsWebCodecs, wantsDecode } from '../web/src/canvasEngine.js';
+import { continuesAudio, endedEarly, insertFrameSorted, spliceAt, toTimeline, outputDelaySec, pickVideoFrame, shouldHoldDownload, supportsWebCodecs, wantsDecode } from '../web/src/canvasEngine.js';
 
 function fakeFrame(timestamp) {
   let closed = false;
@@ -48,8 +48,18 @@ describe('canvas player buffering', () => {
   it('keeps downloading until audio arrives, however much video is waiting', () => {
     // ffmpeg puts a fragment's video before its audio: holding here would never start playback.
     expect(shouldHoldDownload({ hasAudio: true, audioAheadSec: 0, pendingVideo: 5000 })).toBe(false);
-    expect(shouldHoldDownload({ hasAudio: true, audioAheadSec: 4.5, pendingVideo: 0 })).toBe(true);
-    expect(shouldHoldDownload({ hasAudio: false, audioAheadSec: 0, pendingVideo: 200 })).toBe(true);
+    expect(shouldHoldDownload({ hasAudio: true, audioAheadSec: 0, pendingVideo: 9000 })).toBe(false);
+  });
+
+  it('loads as far ahead as Settings say', () => {
+    expect(shouldHoldDownload({ hasAudio: true, audioAheadSec: 10, pendingVideo: 0 })).toBe(false);
+    expect(shouldHoldDownload({ hasAudio: true, audioAheadSec: 60, pendingVideo: 0 })).toBe(true);
+    expect(shouldHoldDownload({ hasAudio: true, audioAheadSec: 60, pendingVideo: 0, bufferSec: 180 })).toBe(false);
+    expect(shouldHoldDownload({ hasAudio: true, audioAheadSec: 30, pendingVideo: 0, bufferSec: 30 })).toBe(true);
+    // A huge video backlog stops it once there is some sound.
+    expect(shouldHoldDownload({ hasAudio: true, audioAheadSec: 2, pendingVideo: 5400 })).toBe(true);
+    expect(shouldHoldDownload({ hasAudio: false, audioAheadSec: 0, pendingVideo: 1800 })).toBe(true);
+    expect(shouldHoldDownload({ hasAudio: false, audioAheadSec: 0, pendingVideo: 200 })).toBe(false);
   });
 
   it('decodes only a few frames ahead', () => {
@@ -71,5 +81,34 @@ describe('early end of stream', () => {
     expect(endedEarly({ duration: 213, startSec: 0, receivedSec: 30 })).toBe(true);
     expect(endedEarly({ duration: 213, startSec: 100, receivedSec: 112 })).toBe(false);
     expect(endedEarly({ duration: 0, startSec: 0, receivedSec: 30 })).toBe(false);
+  });
+});
+
+describe('reconnecting onto what is loaded', () => {
+  const chunk = (type, timestamp) => ({ type, timestamp });
+
+  it('joins at the last keyframe not yet decoded', () => {
+    const pending = [chunk('delta', 1), chunk('key', 2_000_000), chunk('delta', 2), chunk('key', 4_000_000), chunk('delta', 5)];
+    expect(spliceAt(pending)).toEqual({ index: 3, us: 4_000_000 });
+    expect(spliceAt([chunk('delta', 1), chunk('delta', 2)])).toBeNull();
+    expect(spliceAt([])).toBeNull();
+  });
+
+  it('puts a new connection on the same timeline', () => {
+    // The first connection started at 0; the reconnect starts at the keyframe at 486s.
+    const first = toTimeline({ rawUs: 7_000, baseUs: 7_000, startSec: 0, timelineStartSec: 0 });
+    const joined = toTimeline({ rawUs: 1_000_500, baseUs: 500, startSec: 486, timelineStartSec: 0 });
+    expect(first).toBe(0);
+    expect(joined).toBe(487_000_000);
+    // After a seek the timeline starts there.
+    expect(toTimeline({ rawUs: 0, baseUs: 0, startSec: 120.5, timelineStartSec: 100 })).toBe(20_500_000);
+  });
+
+  it('keeps sound that carries on and drops sound already loaded', () => {
+    const endUs = 10_000_000; // loaded up to 10s
+    expect(continuesAudio({ ptsUs: 9_960_000, durUs: 20_000, endUs })).toBe(false);
+    expect(continuesAudio({ ptsUs: 9_995_000, durUs: 20_000, endUs })).toBe(true);
+    expect(continuesAudio({ ptsUs: 10_000_000, durUs: 20_000, endUs })).toBe(true);
+    expect(continuesAudio({ ptsUs: 0, durUs: 20_000, endUs: 0 })).toBe(true);
   });
 });

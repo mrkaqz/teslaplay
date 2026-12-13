@@ -51,12 +51,38 @@ export const wantsDecode = (decodedFrames, decoderQueue) => decodedFrames + deco
 // How much of the stream is handed to the decoder at a time.
 const FEED_BYTES = 32 * 1024;
 
-// Whether to stop downloading for now. A fragment from ffmpeg holds all of its video before
-// its audio, so this must never depend on the video backlog while audio is still short.
-export function shouldHoldDownload({ hasAudio, audioAheadSec, pendingVideo }) {
-  if (hasAudio) return audioAheadSec >= 4 || (pendingVideo >= 1800 && audioAheadSec >= 1);
-  return pendingVideo >= 150;
+// Whether to stop downloading for now: enough is loaded ahead (bufferSec, chosen in Settings).
+// A fragment from ffmpeg holds all of its video before its audio, so this must never depend on
+// the video backlog while audio is still short.
+export function shouldHoldDownload({ hasAudio, audioAheadSec, pendingVideo, bufferSec = 60 }) {
+  if (hasAudio) return audioAheadSec >= bufferSec || (pendingVideo >= bufferSec * 90 && audioAheadSec >= 1);
+  return pendingVideo >= bufferSec * 30;
 }
+
+// Sound is decoded only this far ahead; the rest of the buffer waits as small packets.
+const DECODE_AHEAD_SEC = 5;
+// After the buffer runs out, wait until this much is loaded before playing on, so a weak
+// signal gives one pause instead of constant stutter.
+const REFILL_SEC = 3;
+
+// Where a new connection joins what is buffered: the last keyframe not yet decoded. It and
+// everything after it is fetched again, so the decoder carries straight on.
+export function spliceAt(pendingVideo) {
+  for (let i = pendingVideo.length - 1; i >= 0; i--) {
+    if (pendingVideo[i].type === 'key') return { index: i, us: pendingVideo[i].timestamp };
+  }
+  return null;
+}
+
+// A sample's place on the player's timeline. Each connection's samples count from its own first
+// one, which is at startSec in the video; the timeline counts from timelineStartSec.
+export const toTimeline = ({ rawUs, baseUs, startSec, timelineStartSec }) =>
+  Math.max(0, Math.round((startSec - timelineStartSec) * 1e6) + rawUs - baseUs);
+
+// Whether a sound packet from a new connection carries on after the sound already received
+// (endUs), rather than repeating it. The output plays packets back to back, so this is the
+// only place where the join has to be right.
+export const continuesAudio = ({ ptsUs, durUs, endUs }) => ptsUs + durUs / 2 > endUs;
 
 export function outputDelaySec(ctx) {
   const sec = (ctx?.outputLatency || 0) + (ctx?.baseLatency || 0);
@@ -67,6 +93,9 @@ export function outputDelaySec(ctx) {
 export const endedEarly = ({ duration, startSec, receivedSec }) => duration > 0 && startSec + receivedSec < duration - 8;
 
 const STALL_SEC = 6;
+// A connection that sends nothing this long while more is wanted has dropped, even with no error.
+const SILENT_MS = 8000;
+const SILENT = Symbol('silent');
 const MAX_RESUMES = 5;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -82,6 +111,8 @@ export function createCanvasPlayer({
   onError,
   onLog,
   getSyncMs = () => 0, // the viewer's own correction: positive holds the picture back
+  bufferSec = 60, // how far ahead to load
+  onBuffer, // (seconds into the video loaded so far)
 }) {
   const ctx = canvas.getContext('2d', { alpha: false });
   const AudioCtx = window.AudioContext || window.webkitAudioContext;
@@ -105,6 +136,19 @@ export function createCanvasPlayer({
   let videoDecoder = null;
   let audioDecoder = null;
   let mp4 = null;
+  let videoInfo = null; // codec and size, which a new connection must match
+
+  let pendingAudio = []; // encoded sound waiting for the decoder
+  let audioEndUs = 0; // end of the sound received so far, on the timeline
+  let rebuffering = false; // the buffer ran out: waiting for REFILL_SEC before playing on
+  let rebufferSince = 0;
+  let allReceived = false;
+  let connId = 0;
+  let reconnecting = false;
+  let reconnectTimer = null;
+  let totalBytes = 0;
+  let decodedFrames = 0;
+  let lastBufferReport = 0;
 
   const frameQueue = [];
   let pendingVideo = []; // encoded chunks waiting for the decoder
@@ -139,6 +183,39 @@ export function createCanvasPlayer({
       videoDecoder.decode(pendingVideo[n++]);
     }
     if (n) pendingVideo.splice(0, n);
+  }
+
+  // Keeps a few seconds of sound decoded; the rest stays as packets until needed.
+  function pumpAudio() {
+    if (!audioDecoder || audioDecoder.state !== 'configured' || rebuffering) return;
+    let ahead = (pushedAudioSamples - samplesPlayed - droppedAudioSamples) / sampleRate + audioDecoder.decodeQueueSize * 0.02;
+    let n = 0;
+    while (n < pendingAudio.length && ahead < DECODE_AHEAD_SEC) {
+      ahead += (pendingAudio[n].duration || 20_000) / 1e6;
+      audioDecoder.decode(pendingAudio[n++]);
+    }
+    if (n) pendingAudio.splice(0, n);
+  }
+
+  const loadedAheadSec = () => (hasAudio ? queuedAudioSec - currentClockSec() : (pendingVideo.at(-1)?.timestamp || 0) / 1e6 - currentClockSec());
+
+  // When the loaded sound runs out, wait for REFILL_SEC more instead of stuttering along.
+  function checkBuffer() {
+    if (!hasAudio || !audioStarted || endedFired) return;
+    if (!rebuffering) {
+      const decoded = bufferedAudioSamples / sampleRate; // what the output still holds
+      if (allReceived || pendingAudio.length || decoded > 0.25 || audioDecoder?.decodeQueueSize) return;
+      rebuffering = true;
+      rebufferSince = performance.now();
+      onState?.('loading');
+      onLog?.(`buffer ran out, waiting for ${REFILL_SEC}s to load: ${describe()}`);
+    } else if (allReceived || loadedAheadSec() >= REFILL_SEC) {
+      rebuffering = false;
+      onLog?.(`buffer refilled after ${((performance.now() - rebufferSince) / 1000).toFixed(1)}s, playing on`);
+      pumpAudio();
+      if (playing) onState?.(audioCtx?.state === 'running' ? 'playing' : 'needTap');
+      else onState?.('paused');
+    }
   }
 
   function currentClockSec() {
@@ -200,6 +277,12 @@ export function createCanvasPlayer({
       frame.close();
     }
     pumpVideo();
+    pumpAudio();
+    checkBuffer();
+    if (onBuffer && performance.now() - lastBufferReport > 1000) {
+      lastBufferReport = performance.now();
+      onBuffer(startOffsetSec + currentClockSec() + Math.max(0, loadedAheadSec()));
+    }
 
     if (audioStarted && playing && performance.now() - lastSyncLog > 30_000) {
       lastSyncLog = performance.now();
@@ -211,7 +294,7 @@ export function createCanvasPlayer({
     // With sound, the end of the sound is the end: the picture runs slightly behind it, so the
     // last few frames are never due and must not be waited for.
     const played = hasAudio
-      ? pushedAudioSamples - samplesPlayed - droppedAudioSamples <= 1024
+      ? !pendingAudio.length && pushedAudioSamples - samplesPlayed - droppedAudioSamples <= 1024
       : frameQueue.length === 0;
     if (streamEnded && !endedFired && played && (!videoDecoder || videoDecoder.decodeQueueSize === 0)) {
       endedFired = true;
@@ -268,13 +351,15 @@ export function createCanvasPlayer({
     }
   }
 
-  const describe = () => `at ${currentTime().toFixed(1)}s, ${receivedBytes} bytes, audio received ${queuedAudioSec.toFixed(1)}s, `
+  const describe = () => `at ${currentTime().toFixed(1)}s, ${receivedBytes} bytes on this connection, audio received ${queuedAudioSec.toFixed(1)}s, `
     + `played ${(samplesPlayed / sampleRate).toFixed(1)}s, dropped ${(droppedAudioSamples / sampleRate).toFixed(1)}s, `
     + `video ${frameQueue.length} ready ${pendingVideo.length} waiting, decoders ${videoDecoder?.state}/${audioDecoder?.state}, output ${audioCtx?.state}`;
 
   // Starts the stream again from the current position after it broke off.
   function resume(reason) {
     if (destroyed) return;
+    clearTimeout(reconnectTimer);
+    reconnecting = false;
     if (currentTime() - resumedAt > 20) resumes = 0; // it played fine for a while in between
     onLog?.(`${reason}: ${describe()}`);
     if (resumes >= MAX_RESUMES) {
@@ -286,6 +371,31 @@ export function createCanvasPlayer({
     resumes++;
     resumedAt = currentTime();
     startStream(resumedAt);
+  }
+
+  // The connection dropped. While there is plenty loaded, play on from it and join a new
+  // connection onto the end of it; otherwise start again from where playback is.
+  function breakOff(reason, gen) {
+    if (destroyed || gen !== generation) return;
+    const at = videoInfo && audioStarted ? spliceAt(pendingVideo) : null;
+    const ahead = loadedAheadSec();
+    if (!at || ahead < 2) { resume(reason); return; }
+    pendingVideo.splice(at.index); // fetched again from this keyframe
+    allReceived = false;
+    reconnecting = true;
+    onLog?.(`${reason}: reconnecting without stopping, ${ahead.toFixed(0)}s loaded ahead: ${describe()}`);
+    readConnection(gen, { kUs: at.us });
+  }
+
+  // A reconnect that couldn't get through: try again while what is loaded lasts.
+  function retryReconnect(gen, kUs, attempt, why) {
+    const delayMs = Math.min(8000, 1000 * 2 ** (attempt - 1));
+    if (loadedAheadSec() < delayMs / 1000 + 1) { resume(`could not reconnect (${why})`); return; }
+    onLog?.(`reconnect ${attempt} failed (${why}), trying again in ${delayMs / 1000}s`);
+    clearTimeout(reconnectTimer);
+    reconnectTimer = setTimeout(() => {
+      if (!destroyed && gen === generation) readConnection(gen, { kUs, attempt: attempt + 1 });
+    }, delayMs);
   }
 
   // Once a second: if playback should be moving and isn't, start the stream again.
@@ -300,6 +410,16 @@ export function createCanvasPlayer({
       return;
     }
     suspendedSec = 0;
+    pumpAudio(); // timers keep running in the background, where drawing stops
+    if (rebuffering) {
+      // Waiting for the buffer: stuck only if nothing arrives either.
+      if (reconnecting || totalBytes !== still.bytes) { still = { at: -1, sec: 0, bytes: totalBytes }; return; }
+      if (++still.sec >= STALL_SEC * 2) {
+        still = { at: -1, sec: 0 };
+        resume('nothing arrived while waiting for the buffer');
+      }
+      return;
+    }
     const clock = currentClockSec();
     if (streamEnded || Math.abs(clock - still.at) > 0.05) { still = { at: clock, sec: 0 }; return; }
     if (++still.sec >= STALL_SEC) {
@@ -336,6 +456,15 @@ export function createCanvasPlayer({
     clearTimeout(stallTimer);
     clearInterval(levelTimer);
     worklet?.port.postMessage({ type: 'flush' });
+    pendingAudio = [];
+    audioEndUs = 0;
+    rebuffering = false;
+    allReceived = false;
+    reconnecting = false;
+    clearTimeout(reconnectTimer);
+    videoInfo = null;
+    decodedFrames = 0;
+    totalBytes = 0;
     if (audioCtx && audioCtx.state === 'running') {
       await audioCtx.suspend().catch(() => {});
     }
@@ -344,16 +473,9 @@ export function createCanvasPlayer({
     await initAudio();
     if (destroyed || myGen !== generation) return;
 
-    abortCtl = new AbortController();
-    let seenVideoKey = false;
-    let videoTimescale = 1;
-    let audioTimescale = 1;
-    let basePtsUs = null;
-    let received = 0;
-    let decodedFrames = 0;
     stallTimer = setTimeout(() => {
       if (destroyed || myGen !== generation || audioStarted) return;
-      onLog?.(`not started after 15s: ${received} bytes, ${decodedFrames} frames decoded, ${frameQueue.length} ready, `
+      onLog?.(`not started after 15s: ${receivedBytes} bytes, ${decodedFrames} frames decoded, ${frameQueue.length} ready, `
         + `${pendingVideo.length} waiting, audio ${hasAudio ? (pushedAudioSamples / sampleRate).toFixed(2) + 's' : 'none'}, `
         + `video decoder ${videoDecoder?.state}, audio decoder ${audioDecoder?.state}, audio output ${audioCtx?.state}`);
     }, 15_000);
@@ -396,12 +518,32 @@ export function createCanvasPlayer({
       },
     });
 
-    mp4 = createFile();
-    mp4.onError = (_mod, msg) => {
-      if (!destroyed && myGen === generation) onError?.(new Error(msg || 'MP4 parse error'));
+    await readConnection(myGen);
+  }
+
+  // One HTTP connection to the server's stream. The first starts at startOffsetSec; a reconnect
+  // (kUs set) starts at that keyframe and its samples are joined onto what is already loaded.
+  async function readConnection(gen, { kUs = null, attempt = 1 } = {}) {
+    const myConn = ++connId;
+    const live = () => !destroyed && gen === generation && myConn === connId;
+    const splicing = kUs !== null;
+    abortCtl?.abort();
+    abortCtl = new AbortController();
+    const fromSec = splicing ? startOffsetSec + kUs / 1e6 : startOffsetSec;
+    let connStartSec = fromSec;
+    let seenVideoKey = false;
+    let videoTimescale = 1;
+    let audioTimescale = 1;
+    let baseUs = null;
+    receivedBytes = 0;
+
+    const file = createFile();
+    mp4 = file;
+    file.onError = (_mod, msg) => {
+      if (live()) onError?.(new Error(msg || 'MP4 parse error'));
     };
-    mp4.onReady = (info) => {
-      if (destroyed || myGen !== generation) return;
+    file.onReady = (info) => {
+      if (!live()) return;
       const vTrack = info.tracks.find((t) => t.video);
       const aTrack = info.tracks.find((t) => t.audio);
       if (!vTrack) {
@@ -409,42 +551,50 @@ export function createCanvasPlayer({
         return;
       }
       videoTimescale = vTrack.timescale || 90000;
-      const trackBox = mp4.getTrackById(vTrack.id);
-      const description = extractAvcDescription(trackBox);
-      videoDecoder.configure({
-        codec: vTrack.codec,
-        codedWidth: vTrack.video.width,
-        codedHeight: vTrack.video.height,
-        ...(description ? { description } : {}),
-        optimizeForLatency: false,
-      });
-      mp4.setExtractionOptions(vTrack.id, 'video', { nbSamples: 8 });
-
-      if (aTrack) {
-        hasAudio = true;
-        audioTimescale = aTrack.timescale || 48000;
-        audioDecoder.configure({
-          codec: 'opus',
-          sampleRate: 48000,
-          numberOfChannels: aTrack.audio?.channel_count || 2,
+      if (aTrack) audioTimescale = aTrack.timescale || 48000;
+      const shape = { codec: vTrack.codec, width: vTrack.video.width, height: vTrack.video.height, audio: !!aTrack };
+      if (splicing) {
+        if (Object.keys(shape).some((k) => shape[k] !== videoInfo[k])) {
+          resume(`stream changed on reconnect (${shape.codec} ${shape.width}x${shape.height})`);
+          return;
+        }
+      } else {
+        videoInfo = shape;
+        const description = extractAvcDescription(file.getTrackById(vTrack.id));
+        videoDecoder.configure({
+          codec: vTrack.codec,
+          codedWidth: vTrack.video.width,
+          codedHeight: vTrack.video.height,
+          ...(description ? { description } : {}),
+          optimizeForLatency: false,
         });
-        mp4.setExtractionOptions(aTrack.id, 'audio', { nbSamples: 16 });
+        if (aTrack) {
+          hasAudio = true;
+          audioDecoder.configure({
+            codec: 'opus',
+            sampleRate: 48000,
+            numberOfChannels: aTrack.audio?.channel_count || 2,
+          });
+        }
+        onLog?.(`stream: ${vTrack.codec} ${vTrack.video.width}x${vTrack.video.height}, audio ${aTrack ? aTrack.codec : 'none'}, loading up to ${bufferSec}s ahead`);
       }
-      onLog?.(`stream: ${vTrack.codec} ${vTrack.video.width}x${vTrack.video.height}, audio ${aTrack ? aTrack.codec : 'none'}`);
-      mp4.start();
+      file.setExtractionOptions(vTrack.id, 'video', { nbSamples: 8 });
+      if (aTrack) file.setExtractionOptions(aTrack.id, 'audio', { nbSamples: 16 });
+      file.start();
     };
 
-    mp4.onSamples = (id, kind, samples) => {
-      if (destroyed || myGen !== generation) return;
+    file.onSamples = (id, kind, samples) => {
+      if (!live()) return;
       const ts = kind === 'video' ? videoTimescale : audioTimescale;
       for (const s of samples) {
         const rawUs = Math.round((s.cts * 1_000_000) / ts);
-        if (basePtsUs === null) basePtsUs = rawUs;
-        const ptsUs = Math.max(0, rawUs - basePtsUs);
+        if (baseUs === null) baseUs = rawUs;
+        const ptsUs = toTimeline({ rawUs, baseUs, startSec: connStartSec, timelineStartSec: startOffsetSec });
         const durUs = Math.max(0, Math.round((s.duration * 1_000_000) / ts));
         if (kind === 'video') {
           if (!seenVideoKey) {
-            if (!s.is_sync) continue;
+            // A reconnect may start a little early; join at the keyframe the buffer ends with.
+            if (!s.is_sync || (splicing && ptsUs < kUs - 50_000)) continue;
             seenVideoKey = true;
           }
           pendingVideo.push(new EncodedVideoChunk({
@@ -454,9 +604,11 @@ export function createCanvasPlayer({
             data: s.data,
           }));
         } else {
+          if (!continuesAudio({ ptsUs, durUs, endUs: audioEndUs })) continue;
           // An Opus packet holds at most 0.12s; a longer "duration" is a gap, not sound we hold.
-          queuedAudioSec += Math.min(durUs, 120_000) / 1e6;
-          audioDecoder.decode(new EncodedAudioChunk({
+          audioEndUs = ptsUs + Math.min(durUs, 120_000);
+          queuedAudioSec = audioEndUs / 1e6;
+          pendingAudio.push(new EncodedAudioChunk({
             type: 'key',
             timestamp: ptsUs,
             duration: durUs,
@@ -464,13 +616,14 @@ export function createCanvasPlayer({
           }));
         }
       }
-      mp4.releaseUsedSamples(id, samples[samples.length - 1].number);
+      file.releaseUsedSamples(id, samples[samples.length - 1].number);
+      pumpAudio();
       pumpVideo();
     };
 
     let streaming = false; // true once the server has started sending
     try {
-      const res = await fetch(`/api/stream/${videoId}?start=${startOffsetSec}`, {
+      const res = await fetch(`/api/stream/${videoId}?start=${fromSec}`, {
         credentials: 'same-origin',
         signal: abortCtl.signal,
       });
@@ -478,61 +631,80 @@ export function createCanvasPlayer({
         const body = await res.json().catch(() => ({}));
         throw new Error(body.error || `HTTP ${res.status}`);
       }
+      if (!live()) return;
       streaming = true;
       // The stream begins at the keyframe before the requested point.
       const from = res.headers.get('x-start-sec');
-      if (from !== null) startOffsetSec = Number(from);
+      if (splicing) {
+        if (from === null) { resume('reconnected, but the server did not say where it starts'); return; }
+        connStartSec = Number(from);
+        reconnecting = false;
+        onLog?.(`reconnected at ${connStartSec.toFixed(1)}s (try ${attempt}), ${rebuffering ? 'after waiting for the buffer' : 'playback never stopped'}, `
+          + `${loadedAheadSec().toFixed(0)}s still loaded ahead`);
+      } else if (from !== null) {
+        startOffsetSec = connStartSec = Number(from);
+      }
       const reader = res.body.getReader();
       let offset = 0;
       let unread = null; // the rest of the last network chunk
+      let sliceStart = performance.now();
 
-      while (!destroyed && myGen === generation) {
+      while (live()) {
         pumpVideo();
-        // Counted as soon as it is queued, so a fast download can't overflow the audio buffer.
-        // Sound thrown away by a full buffer will never play, so it isn't "ahead".
-        const audioAheadSec = queuedAudioSec - (samplesPlayed + droppedAudioSamples) / sampleRate;
-        if (shouldHoldDownload({ hasAudio, audioAheadSec, pendingVideo: pendingVideo.length })) {
-          await sleep(40);
+        pumpAudio();
+        if (shouldHoldDownload({ hasAudio, audioAheadSec: loadedAheadSec(), pendingVideo: pendingVideo.length, bufferSec })) {
+          await sleep(100);
           continue;
         }
         if (!unread?.byteLength) {
-          const { done, value } = await reader.read();
+          let quiet;
+          const got = await Promise.race([reader.read(), new Promise((r) => { quiet = setTimeout(r, SILENT_MS, SILENT); })]);
+          clearTimeout(quiet);
+          if (got === SILENT) throw new Error(`nothing arrived for ${SILENT_MS / 1000}s`);
+          const { done, value } = got;
           if (done) break;
           unread = value;
           continue;
         }
-        // In small pieces: one network chunk of a low-bitrate video can hold more sound than the
-        // audio buffer, which would throw the start of it away.
+        // In small pieces, so parsing never holds up drawing for long.
         const buf = unread.slice(0, FEED_BYTES).buffer;
         unread = unread.subarray(FEED_BYTES);
         buf.fileStart = offset;
         offset += buf.byteLength;
-        received = offset;
         receivedBytes = offset;
-        mp4.appendBuffer(buf);
+        totalBytes += buf.byteLength;
+        file.appendBuffer(buf);
+        // Filling a long buffer from a fast connection must not hold up drawing: let the page
+        // breathe every few milliseconds, and once well ahead, load at a gentler pace.
+        if (loadedAheadSec() > 10) await sleep(15);
+        else if (performance.now() - sliceStart > 8) await sleep(0);
+        sliceStart = performance.now();
       }
 
-      if (destroyed || myGen !== generation) return;
-      mp4.flush();
+      if (!live()) return;
+      file.flush();
       if (hasAudio && endedEarly({ duration, startSec: startOffsetSec, receivedSec: queuedAudioSec })) {
-        resume('stream ended early');
+        breakOff('stream ended early', gen);
         return;
       }
-      while (pendingVideo.length && !destroyed && myGen === generation) {
+      allReceived = true;
+      while ((pendingVideo.length || pendingAudio.length) && live()) {
         pumpVideo();
+        pumpAudio();
         await sleep(40);
       }
-      if (destroyed || myGen !== generation) return;
+      if (!live()) return;
       await Promise.all([
         videoDecoder.state === 'configured' ? videoDecoder.flush() : Promise.resolve(),
         audioDecoder.state === 'configured' && hasAudio ? audioDecoder.flush() : Promise.resolve(),
       ]);
-      if (destroyed || myGen !== generation) return;
+      if (!live()) return;
       if (!audioStarted) await maybeStartPlayback();
       streamEnded = true;
     } catch (err) {
-      if (err?.name === 'AbortError' || destroyed || myGen !== generation) return;
-      if (streaming) resume(`stream broke off (${err.message})`);
+      if (err?.name === 'AbortError' || !live()) return;
+      if (splicing && !streaming) retryReconnect(gen, kUs, attempt, err.message);
+      else if (streaming) breakOff(`stream broke off (${err.message})`, gen);
       else onError?.(err);
     }
   }
@@ -549,7 +721,8 @@ export function createCanvasPlayer({
       if (audioCtx?.state === 'suspended') {
         await audioCtx.resume().catch(() => {});
       }
-      onState?.(audioCtx?.state === 'running' || !hasAudio ? 'playing' : 'needTap');
+      if (rebuffering) onState?.('loading');
+      else onState?.(audioCtx?.state === 'running' || !hasAudio ? 'playing' : 'needTap');
     },
     async pause() {
       if (destroyed) return;
@@ -570,8 +743,10 @@ export function createCanvasPlayer({
       destroyed = true;
       clearInterval(watchdog);
       clearTimeout(stallTimer);
+      clearTimeout(reconnectTimer);
       clearInterval(levelTimer);
       pendingVideo = [];
+      pendingAudio = [];
       if (rafId != null) cancelAnimationFrame(rafId);
       abortCtl?.abort();
       closeDecoders();

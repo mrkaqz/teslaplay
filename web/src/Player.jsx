@@ -283,7 +283,7 @@ export function Player({ id, me }) {
       </div>
       {mode === 'video'
         ? (useCanvas
-          ? <CanvasVideoView key={`c-${id}`} id={id} duration={video.duration} start={start} posRef={posRef} onEnded={ended} onFallback={() => { setStart(posRef.current); setUseFallback(true); }} />
+          ? <CanvasVideoView key={`c-${id}`} id={id} duration={video.duration} start={start} posRef={posRef} bufferSec={me.bufferSec || 60} onEnded={ended} onFallback={() => { setStart(posRef.current); setUseFallback(true); }} />
           : <IFrameVideoView key={`v-${id}`} id={id} start={start} posRef={posRef} onEnded={ended} />)
         : <AudioView key={`a-${id}`} video={video} start={start} posRef={posRef} onEnded={ended} onNext={next} />}
       {mode === 'video' && <div class="video-info"><div class="audio-title">{video.title}</div><div class="muted">{video.channelTitle}</div></div>}

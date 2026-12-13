@@ -77,6 +77,7 @@ export function Setup({ locked, onDone }) {
 }
 
 // About how much one hour of video takes at each height.
+const BUFFERS = [[30, '30 วิ'], [60, '1 นาที'], [120, '2 นาที'], [180, '3 นาที']];
 const QUALITIES = [[720, 'ชัดสุด ~1 GB/ชม.'], [480, '~0.5 GB/ชม.'], [360, 'ประหยัดเน็ต ~0.3 GB/ชม.']];
 
 function SettingsForm({ onChange }) {
@@ -118,6 +119,13 @@ function SettingsForm({ onChange }) {
             ))}
           </div>
           <p class="muted small">ใช้กับตัวเล่นแบบ canvas ทุกคนขับ ถ้าเน็ตในรถหรือที่บ้านช้า ให้เลือกต่ำลง คลิปจะโหลดเร็วขึ้นและกระตุกน้อยลง (มีผลกับคลิปที่เปิดครั้งถัดไป) ไลฟ์ที่เล่นผ่าน YouTube ปรับความละเอียดเอง</p>
+          <h2>โหลดล่วงหน้า (บัฟเฟอร์)</h2>
+          <div class="choice">
+            {BUFFERS.map(([sec, label]) => (
+              <button type="button" key={sec} class={`btn ${(s.bufferSec || 60) === sec ? 'primary' : ''}`} onClick={() => save({ bufferSec: sec })}>{label}</button>
+            ))}
+          </div>
+          <p class="muted small">ตัวเล่นแบบ canvas จะโหลดวิดีโอเก็บไว้ล่วงหน้าเท่านี้ ถ้าสัญญาณหลุดจะเล่นต่อจากที่โหลดไว้และเชื่อมต่อใหม่เองโดยไม่หยุด ยิ่งนานยิ่งทนสัญญาณหลุดได้นาน แต่ใช้หน่วยความจำของรถมากขึ้น (720p ประมาณ 15 MB ต่อนาที) มีผลกับคลิปที่เปิดครั้งถัดไป</p>
         </>
       )}
 
