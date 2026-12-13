@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.4.0
+
+- **Login is now a PIN of 4 to 10 digits, on a big numpad.** It logs in by itself as soon as the last digit is typed, with no button to press. A keyboard works too.
+- **The old text password is cleared by this update.** Open the app and the setup page asks for a new PIN; every car then logs in once with it. The Google client and drivers are kept. A set `APP_PASSWORD` must now be 4–10 digits.
+- **Wrong PIN lockout, per address:** two wrong PINs are free; the 3rd waits 5 minutes, and each further one doubles the wait. More than 10 in a row bans that address for 7 days. A right PIN clears the count. The `reset_password` option also clears bans.
+- **Settings:** "change password" is now "change PIN".
+
 ## 1.3.5
 
 - A live stream can be heard sound-only (🎧), so it keeps playing while driving, when the YouTube player stops. The server relays the live sound as it airs, and the car plays it like a radio station. It always plays at the live edge, with no seek bar. Play after a pause joins the live again. If the sound stops for 8 seconds, it reconnects by itself, up to 5 times in a row. The "open clips as" setting in Settings now applies to live streams too.

@@ -57,7 +57,7 @@ describe('watch history', () => {
     s.setSecret('profiles', [{ id: 'aaaaaaaaaaaa', name: 'Ann', thumb: '', channelId: '', named: true }]);
     s.cacheSet('v:BBBBBBBBBBB', { title: 'Cats', channelId: A }, 60_000);
     const app = await buildApp({ cfg: makeCfg(), store: s, logger: false });
-    const login = await app.inject({ method: 'POST', url: '/api/login', payload: { password: 'pw-123' } });
+    const login = await app.inject({ method: 'POST', url: '/api/login', payload: { password: '123456' } });
     const headers = { cookie: `tp_session=${login.cookies.find((x) => x.name === 'tp_session').value}` };
     const report = { id: 'BBBBBBBBBBB', mode: 'canvas', position: 0, duration: 100 };
     for (const event of ['start', 'playing', 'end']) {

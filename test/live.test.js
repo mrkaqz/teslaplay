@@ -31,7 +31,7 @@ async function setup(behavior, cfg = {}, url = HLS) {
     liveResolve: async () => { resolves++; return [url]; },
     spawnFfmpeg: spawn,
   });
-  const login = await app.inject({ method: 'POST', url: '/api/login', payload: { password: 'pw-123' } });
+  const login = await app.inject({ method: 'POST', url: '/api/login', payload: { password: '123456' } });
   const cookie = `tp_session=${login.cookies.find((x) => x.name === 'tp_session').value}`;
   return { app, cookie, spawns, resolves: () => resolves };
 }

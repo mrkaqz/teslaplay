@@ -39,6 +39,7 @@ export function loadConfig(env = process.env) {
     dailyQuota: Number(env.YT_DAILY_QUOTA || 10000),
   };
   const errors = [];
+  if (cfg.appPassword && !/^\d{4,10}$/.test(cfg.appPassword)) errors.push('APP_PASSWORD must be a PIN of 4 to 10 digits (or leave it unset)');
   if (cfg.appSecret && cfg.appSecret.length < 32) errors.push('APP_SECRET must be 32+ characters (or leave it unset)');
   return { cfg, errors };
 }

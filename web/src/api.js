@@ -1,5 +1,5 @@
 export class ApiError extends Error {
-  constructor(message, status) { super(message); this.status = status; }
+  constructor(message, status, data = {}) { super(message); this.status = status; this.data = data; }
 }
 
 export async function api(path, { method = 'GET', body } = {}) {
@@ -12,7 +12,7 @@ export async function api(path, { method = 'GET', body } = {}) {
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     if (res.status === 401 && path !== 'login') window.dispatchEvent(new Event('tp:unauthorized'));
-    throw new ApiError(data.error || `HTTP ${res.status}`, res.status);
+    throw new ApiError(data.error || `HTTP ${res.status}`, res.status, data);
   }
   return data;
 }

@@ -154,7 +154,7 @@ describe('downloads', () => {
       },
     });
     expect((await app.inject({ method: 'POST', url: `/api/download/${VID}` })).statusCode).toBe(401);
-    const login = await app.inject({ method: 'POST', url: '/api/login', payload: { password: 'pw-123' } });
+    const login = await app.inject({ method: 'POST', url: '/api/login', payload: { password: '123456' } });
     const cookie = `tp_session=${login.cookies.find((x) => x.name === 'tp_session').value}`;
     expect((await app.inject({ method: 'POST', url: `/api/download/${VID}`, headers: { cookie } })).json().state).toBe('downloading');
     yt.procs[0].finish();
@@ -196,7 +196,7 @@ describe('audio download', () => {
       audioResolve: async () => { throw new Error('should not be called'); },
       spawnFfmpeg: fakeRemux(),
     });
-    const login = await app.inject({ method: 'POST', url: '/api/login', payload: { password: 'pw-123' } });
+    const login = await app.inject({ method: 'POST', url: '/api/login', payload: { password: '123456' } });
     const headers = { cookie: `tp_session=${login.cookies.find((x) => x.name === 'tp_session').value}` };
     await app.inject({ method: 'POST', url: `/api/download/${VID}?kind=audio`, headers });
     yt.procs[0].finish(0, '0000ftypM4A-0123456789');

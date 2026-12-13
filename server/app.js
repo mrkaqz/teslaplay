@@ -6,7 +6,8 @@ import QRCode from 'qrcode';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { createAuth } from './auth.js';
-import { createSettings, MIN_PASSWORD } from './settings.js';
+import { createSettings, PIN_RE } from './settings.js';
+import { clientIp, createLockout } from './lockout.js';
 import { createGoogle, GoogleError } from './google.js';
 import { createProfiles, newProfileId, tokenKey, PLAYBACK_DEFAULTS, START_MODES, PROFILE_ID_RE } from './profiles.js';
 import { createYouTube, ID_RE, CHANNEL_RE, LIST_RE } from './youtube.js';
@@ -97,6 +98,8 @@ export async function buildApp({ cfg, store, fetch = globalThis.fetch, audioReso
     label,
   });
 
+  const lockout = createLockout({ store, now });
+
   app.addHook('onClose', async () => downloads.stop());
   await app.register(cookie);
   await app.register(rateLimit, { global: false });
@@ -119,20 +122,37 @@ export async function buildApp({ cfg, store, fetch = globalThis.fetch, audioReso
   app.get('/healthz', async () => ({ ok: true }));
 
   // ---- app login ----
-  app.post('/api/login', {
-    config: { rateLimit: { max: 10, timeWindow: '15 minutes' } },
-  }, async (req, reply) => {
-    if (!auth.checkPassword(req.body?.password)) {
-      log('login refused: wrong app password');
-      return reply.code(401).send({ error: 'Wrong password' });
+  // Checks a typed PIN, minding the lockout: null when right, else the answer to send.
+  // While an address is locked the PIN isn't even checked, so guesses then count for nothing.
+  const checkPin = (req, pin, what) => {
+    const ip = clientIp(req);
+    const lock = lockout.check(ip);
+    if (!lock.ok) return { code: 429, body: { error: 'Too many wrong PINs', retryAfter: lock.retryAfter, banned: lock.banned } };
+    if (auth.checkPassword(pin)) {
+      if (lock.fails) lockout.pass(ip);
+      return null;
     }
+    const f = lockout.fail(ip);
+    log(`${what} refused for ${ip}: wrong PIN (${f.fails} in a row)`
+      + (f.banned ? ', banned for 7 days' : f.retryAfter ? `, locked for ${Math.round(f.retryAfter / 60)} min` : ''));
+    return f.retryAfter
+      ? { code: 429, body: { error: 'Too many wrong PINs', retryAfter: f.retryAfter, banned: f.banned } }
+      : { code: 401, body: { error: 'Wrong PIN', triesLeft: f.triesLeft } };
+  };
+  app.post('/api/login', {
+    // The lockout does the real work; this only stops floods.
+    config: { rateLimit: { max: 30, timeWindow: '1 minute', keyGenerator: clientIp } },
+  }, async (req, reply) => {
+    const no = checkPin(req, req.body?.password, 'login');
+    if (no) return reply.code(no.code).send(no.body);
     auth.login(req, reply);
     return { ok: true };
   });
   app.post('/api/logout', async (req, reply) => { auth.logout(req, reply); return { ok: true }; });
 
   // ---- first-time setup ----
-  const badPassword = (pw) => typeof pw !== 'string' || pw.length < MIN_PASSWORD || pw.length > 200;
+  const badPassword = (pw) => typeof pw !== 'string' || !PIN_RE.test(pw);
+  const PIN_ERROR = 'The PIN must be 4 to 10 digits';
   // Google values from a form: empty means "leave as it is".
   const googleFields = (body) => {
     const out = {};
@@ -144,11 +164,11 @@ export async function buildApp({ cfg, store, fetch = globalThis.fetch, audioReso
     return out;
   };
 
-  app.get('/api/setup', async () => ({ required: settings.setupRequired(), locked: settings.locked }));
+  app.get('/api/setup', async () => ({ required: settings.setupRequired(), locked: settings.locked, pinLength: settings.pinLength() }));
   app.post('/api/setup', async (req, reply) => {
     if (!settings.setupRequired()) return reply.code(409).send({ error: 'Already set up' });
     const password = req.body?.password;
-    if (badPassword(password)) return reply.code(400).send({ error: `Password needs at least ${MIN_PASSWORD} characters` });
+    if (badPassword(password)) return reply.code(400).send({ error: PIN_ERROR });
     settings.save({ password, ...googleFields(req.body) });
     store.sessionClear();
     auth.login(req, reply);
@@ -287,10 +307,11 @@ export async function buildApp({ cfg, store, fetch = globalThis.fetch, audioReso
       log(`canvas player loads ${body.bufferSec}s ahead`);
     }
     if (body.newPassword) {
-      if (settings.locked.password) return reply.code(400).send({ error: 'Password is set by APP_PASSWORD' });
-      // 400, not 401: the session is fine, only the typed password is wrong.
-      if (!settings.checkPassword(body.currentPassword)) return reply.code(400).send({ error: 'Current password is wrong' });
-      if (badPassword(body.newPassword)) return reply.code(400).send({ error: `Password needs at least ${MIN_PASSWORD} characters` });
+      if (settings.locked.password) return reply.code(400).send({ error: 'The PIN is set by APP_PASSWORD' });
+      if (badPassword(body.newPassword)) return reply.code(400).send({ error: PIN_ERROR });
+      const no = checkPin(req, body.currentPassword, 'PIN change');
+      // 400, not 401: the session is fine, only the typed PIN is wrong.
+      if (no) return reply.code(no.code === 401 ? 400 : no.code).send({ ...no.body, error: no.code === 401 ? 'Current PIN is wrong' : no.body.error });
       patch.password = body.newPassword;
     }
     // A Google token belongs to the client that created it.

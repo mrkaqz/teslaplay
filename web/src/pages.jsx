@@ -2,27 +2,58 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { api, setQueue } from './api.js';
 import { go } from './router.js';
 import { clientLog } from './log.js';
-import { ErrorBox, Loading, PagedVideos, VideoGrid, useApi } from './components.jsx';
+import { ErrorBox, Loading, PagedVideos, PinPad, VideoGrid, mmss, useApi } from './components.jsx';
+
+// How long until the lock ends, in words: 4:59, or 6 วัน 23 ชม. for a ban.
+const waitText = (sec) => {
+  if (sec >= 86400) return `${Math.floor(sec / 86400)} วัน ${Math.floor((sec % 86400) / 3600)} ชม.`;
+  if (sec >= 3600) return `${Math.floor(sec / 3600)} ชม. ${Math.floor((sec % 3600) / 60)} นาที`;
+  return mmss(sec);
+};
 
 export function Login({ onDone }) {
-  const [pw, setPw] = useState('');
-  const [err, setErr] = useState(null);
+  const [length, setLength] = useState(null); // the PIN's length: it is sent as soon as it is typed
+  const [msg, setMsg] = useState('');
   const [busy, setBusy] = useState(false);
-  const submit = async (e) => {
-    e.preventDefault();
-    setBusy(true); setErr(null);
-    try { await api('login', { method: 'POST', body: { password: pw } }); onDone(); }
-    catch (x) { setErr(x); }
+  const [shake, setShake] = useState(0);
+  const [lock, setLock] = useState(null); // { until, banned } after too many wrong PINs
+  const [, tick] = useState(0);
+  useEffect(() => { api('setup').then((d) => setLength(d.pinLength || 0), () => setLength(0)); }, []);
+  const left = lock ? Math.ceil((lock.until - Date.now()) / 1000) : 0;
+  useEffect(() => {
+    if (left <= 0) return undefined;
+    const t = setTimeout(() => tick((n) => n + 1), 1000);
+    return () => clearTimeout(t);
+  });
+
+  const send = async (pin) => {
+    setBusy(true); setMsg('');
+    try {
+      await api('login', { method: 'POST', body: { password: pin } });
+      onDone();
+      return;
+    } catch (x) {
+      setShake((n) => n + 1);
+      if (x.status === 429 && x.data?.retryAfter) setLock({ until: Date.now() + x.data.retryAfter * 1000, banned: x.data.banned });
+      else if (x.status === 401) setMsg(x.data?.triesLeft ? `PIN ไม่ถูกต้อง (ผิดอีก ${x.data.triesLeft} ครั้งจะต้องรอ 5 นาที)` : 'PIN ไม่ถูกต้อง');
+      else setMsg(x.message);
+    }
     setBusy(false);
   };
+
+  if (length === null) return <Loading />;
+  const locked = left > 0;
   return (
-    <form class="panel narrow" onSubmit={submit}>
+    <div class="panel narrow login">
       <h1>TeslaPlay</h1>
-      <p class="muted">YouTube ของคุณ จากเซิร์ฟเวอร์ที่บ้าน</p>
-      <input type="password" placeholder="รหัสผ่าน" value={pw} onInput={(e) => setPw(e.currentTarget.value)} autofocus />
-      <button class="btn primary big" disabled={busy || !pw}>เข้าสู่ระบบ</button>
-      <ErrorBox error={err} />
-    </form>
+      <p class="muted">ใส่ PIN เพื่อเข้าใช้งาน</p>
+      <PinPad length={length} onComplete={send} disabled={busy || locked} shake={shake} />
+      {locked
+        ? <p class="error">{lock.banned
+          ? `ถูกระงับเพราะใส่ PIN ผิดเกิน 10 ครั้ง ลองใหม่ได้ในอีก ${waitText(left)}`
+          : `ใส่ PIN ผิดหลายครั้ง ลองใหม่ได้ในอีก ${waitText(left)}`}</p>
+        : msg && <p class="error">{msg}</p>}
+    </div>
   );
 }
 
@@ -46,35 +77,51 @@ const GoogleHelp = ({ open }) => (
 );
 
 export function Setup({ locked, onDone }) {
-  const [f, setF] = useState({ password: '', again: '', googleClientId: '', googleClientSecret: '' });
+  const [f, setF] = useState({ googleClientId: '', googleClientSecret: '' });
+  const [first, setFirst] = useState(''); // the PIN typed once, waiting to be typed again
+  const [pin, setPin] = useState(''); // the PIN once typed twice the same
+  const [shake, setShake] = useState(0);
+  const [clear, setClear] = useState(0);
   const [err, setErr] = useState(null);
   const [busy, setBusy] = useState(false);
   const bind = (k) => ({ value: f[k], onInput: (e) => setF({ ...f, [k]: e.currentTarget.value }) });
+  const typed = (p) => {
+    setErr(null);
+    if (!first) { setFirst(p); setClear((n) => n + 1); return; }
+    if (p !== first) { setFirst(''); setShake((n) => n + 1); setErr(new Error('PIN สองครั้งไม่ตรงกัน เริ่มใหม่อีกครั้ง')); return; }
+    setPin(p);
+  };
   const submit = async (e) => {
     e.preventDefault();
-    if (f.password !== f.again) { setErr(new Error('รหัสผ่านสองช่องไม่ตรงกัน')); return; }
+    if (!pin) return;
     setBusy(true); setErr(null);
-    try { await api('setup', { method: 'POST', body: f }); onDone(); }
+    try { await api('setup', { method: 'POST', body: { password: pin, ...f } }); onDone(); }
     catch (x) { setErr(x); setBusy(false); }
   };
   return (
     <form class="panel narrow" onSubmit={submit}>
       <h1>ตั้งค่า TeslaPlay ครั้งแรก</h1>
-      <label>รหัสผ่านเข้าแอป (อย่างน้อย 8 ตัว)
-        <input type="password" autocomplete="new-password" {...bind('password')} autofocus />
-      </label>
-      <label>ยืนยันรหัสผ่าน
-        <input type="password" autocomplete="new-password" {...bind('again')} />
-      </label>
+      <h2>PIN เข้าแอป</h2>
+      {pin ? (
+        <p>✓ ตั้ง PIN {pin.length} หลักแล้ว <button type="button" class="btn" onClick={() => { setPin(''); setFirst(''); }}>เปลี่ยน</button></p>
+      ) : (
+        <>
+          <p class="muted">{first ? 'ใส่ PIN เดิมอีกครั้งเพื่อยืนยัน' : 'ตั้ง PIN ตัวเลข 4–10 หลัก (แนะนำ 6 หลักขึ้นไป) แล้วกด ✓'}</p>
+          <PinPad onComplete={typed} shake={shake} clear={clear} />
+        </>
+      )}
       <p class="muted">Google OAuth client (เว้นว่างไว้ก่อน แล้วใส่ทีหลังในหน้าตั้งค่าได้)</p>
       {!locked.googleClientId && <label>Client ID<input autocomplete="off" {...bind('googleClientId')} /></label>}
       {!locked.googleClientSecret && <label>Client secret<input type="password" autocomplete="off" {...bind('googleClientSecret')} /></label>}
       {!(locked.googleClientId && locked.googleClientSecret) && <GoogleHelp open />}
-      <button class="btn primary big" disabled={busy || f.password.length < 8 || !f.again}>บันทึก</button>
+      <button class="btn primary big" disabled={busy || !pin}>บันทึก</button>
       <ErrorBox error={err} />
     </form>
   );
 }
+
+// A PIN typed in a form: digits only, the phone or car shows a number keypad.
+const pinField = { type: 'password', inputmode: 'numeric', pattern: '[0-9]*', maxlength: 10 };
 
 // About how much one hour of video takes at each height.
 const BUFFERS = [[30, '30 วิ'], [60, '1 นาที'], [120, '2 นาที'], [180, '3 นาที']];
@@ -146,10 +193,10 @@ function SettingsForm({ onChange }) {
 
       {!s.locked.password && (
         <form onSubmit={submit(() => ({ currentPassword: f.currentPassword, newPassword: f.newPassword }))}>
-          <h2>เปลี่ยนรหัสผ่าน</h2>
-          <label>รหัสผ่านเดิม<input type="password" autocomplete="current-password" {...bind('currentPassword')} /></label>
-          <label>รหัสผ่านใหม่ (อย่างน้อย 8 ตัว)<input type="password" autocomplete="new-password" {...bind('newPassword')} /></label>
-          <button class="btn big" disabled={!f.currentPassword || (f.newPassword || '').length < 8}>เปลี่ยนรหัสผ่าน</button>
+          <h2>เปลี่ยน PIN</h2>
+          <label>PIN เดิม<input {...pinField} autocomplete="current-password" {...bind('currentPassword')} /></label>
+          <label>PIN ใหม่ (ตัวเลข 4–10 หลัก แนะนำ 6 หลักขึ้นไป)<input {...pinField} autocomplete="new-password" {...bind('newPassword')} /></label>
+          <button class="btn big" disabled={!f.currentPassword || !/^\d{4,10}$/.test(f.newPassword || '')}>เปลี่ยน PIN</button>
         </form>
       )}
       {msg && <p>{msg}</p>}

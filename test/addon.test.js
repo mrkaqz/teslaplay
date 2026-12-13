@@ -25,15 +25,15 @@ describe('Home Assistant add-on', () => {
   it('resets the password once per switching the option on', () => {
     const s = store(clock().now);
     const settings = createSettings({ cfg: { ...makeCfg(), appPassword: '' }, store: s });
-    settings.save({ password: 'first-password', googleClientId: 'kept' });
+    settings.save({ password: '111111', googleClientId: 'kept' });
     expect(applyPasswordReset(s, false)).toBe(false);
     expect(applyPasswordReset(s, true)).toBe(true);
     expect(settings.setupRequired()).toBe(true);
     expect(s.getSecret('settings')).toBeTruthy();
 
-    settings.save({ password: 'second-password' });
+    settings.save({ password: '222222' });
     expect(applyPasswordReset(s, true)).toBe(false); // left on across a restart
-    expect(settings.checkPassword('second-password')).toBe(true);
+    expect(settings.checkPassword('222222')).toBe(true);
     applyPasswordReset(s, false);
     expect(applyPasswordReset(s, true)).toBe(true);
   });

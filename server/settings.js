@@ -2,7 +2,8 @@
 import { hashPassword, safeEqual, verifyPassword } from './crypto.js';
 
 const KEY = 'settings';
-export const MIN_PASSWORD = 8;
+// The app is unlocked with a PIN of 4 to 10 digits.
+export const PIN_RE = /^\d{4,10}$/;
 
 // Forgets the saved password (and ends all sessions), so the setup page returns.
 export function clearPassword(store) {
@@ -20,7 +21,17 @@ export function applyPasswordReset(store, requested) {
   }
   if (store.getSecret('password-reset')) return false;
   clearPassword(store);
+  // The owner may have banned their own car with wrong PINs.
+  store.cacheDeletePrefix('lock:');
   store.setSecret('password-reset', { done: true });
+  return true;
+}
+
+// Before 1.4.0 the app had a text password. It is cleared once, so the setup page asks for a PIN.
+export function clearOldPassword(store) {
+  const saved = store.getSecret(KEY) || {};
+  if (!saved.passwordHash || saved.pinLength) return false;
+  clearPassword(store);
   return true;
 }
 
@@ -44,6 +55,8 @@ export function createSettings({ cfg, store }) {
   return {
     locked,
     setupRequired: () => !locked.password && !read().passwordHash,
+    // The login page sends the PIN by itself once this many digits are typed.
+    pinLength: () => (locked.password ? cfg.appPassword.length : read().pinLength || 0),
     checkPassword(pw) {
       if (typeof pw !== 'string') return false;
       if (locked.password) return safeEqual(pw, cfg.appPassword);
@@ -52,7 +65,10 @@ export function createSettings({ cfg, store }) {
     // Saves the given fields; ones set by the environment are ignored.
     save({ password, ...patch }) {
       const next = read();
-      if (password && !locked.password) next.passwordHash = hashPassword(password);
+      if (password && !locked.password) {
+        next.passwordHash = hashPassword(password);
+        next.pinLength = password.length;
+      }
       for (const f of FIELDS) if (!locked[f] && patch[f] !== undefined) next[f] = patch[f];
       store.setSecret(KEY, next);
       apply();

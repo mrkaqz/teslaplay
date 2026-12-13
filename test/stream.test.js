@@ -52,7 +52,7 @@ describe('video stream', () => {
       spawnFfmpeg: spawn,
     });
     expect((await app.inject(`/api/stream/${VID}`)).statusCode).toBe(401);
-    const login = await app.inject({ method: 'POST', url: '/api/login', payload: { password: 'pw-123' } });
+    const login = await app.inject({ method: 'POST', url: '/api/login', payload: { password: '123456' } });
     const cookie = `tp_session=${login.cookies.find((x) => x.name === 'tp_session').value}`;
     expect((await app.inject({ url: '/api/stream/bad', headers: { cookie } })).statusCode).toBe(400);
   });
@@ -75,7 +75,7 @@ describe('video stream', () => {
       videoResolve: async () => { resolves++; return [URL_V, URL_A]; },
       spawnFfmpeg: spawn,
     });
-    const login = await app.inject({ method: 'POST', url: '/api/login', payload: { password: 'pw-123' } });
+    const login = await app.inject({ method: 'POST', url: '/api/login', payload: { password: '123456' } });
     const cookie = `tp_session=${login.cookies.find((x) => x.name === 'tp_session').value}`;
 
     const res = await app.inject({ url: `/api/stream/${VID}?start=12.3`, headers: { cookie } });
@@ -96,7 +96,7 @@ describe('video stream', () => {
       cfg: makeCfg({ videoStreamEnabled: false }), store: store(c.now), now: c.now, logger: false,
       videoResolve: async () => [URL_V],
     });
-    const login = await app.inject({ method: 'POST', url: '/api/login', payload: { password: 'pw-123' } });
+    const login = await app.inject({ method: 'POST', url: '/api/login', payload: { password: '123456' } });
     const cookie = `tp_session=${login.cookies.find((x) => x.name === 'tp_session').value}`;
     expect((await app.inject({ url: `/api/stream/${VID}`, headers: { cookie } })).statusCode).toBe(404);
   });

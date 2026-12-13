@@ -60,7 +60,7 @@ describe('video quality', () => {
     const cfg = makeCfg({ dataDir: tmp() });
     const yt = fakeYtDlp();
     const app = await buildApp({ cfg, store: s, logger: false, spawnYtDlp: yt.spawn });
-    const login = await app.inject({ method: 'POST', url: '/api/login', payload: { password: 'pw-123' } });
+    const login = await app.inject({ method: 'POST', url: '/api/login', payload: { password: '123456' } });
     const headers = { cookie: `tp_session=${login.cookies.find((x) => x.name === 'tp_session').value}` };
     const post = (payload) => app.inject({ method: 'POST', url: '/api/settings', payload, headers });
     expect((await app.inject({ url: '/api/settings', headers })).json().videoQuality).toBe(720);
@@ -73,7 +73,7 @@ describe('video quality', () => {
 
     // Kept across a restart.
     const again = await buildApp({ cfg: makeCfg({ dataDir: tmp() }), store: s, logger: false });
-    const login2 = await again.inject({ method: 'POST', url: '/api/login', payload: { password: 'pw-123' } });
+    const login2 = await again.inject({ method: 'POST', url: '/api/login', payload: { password: '123456' } });
     const headers2 = { cookie: `tp_session=${login2.cookies.find((x) => x.name === 'tp_session').value}` };
     expect((await again.inject({ url: '/api/settings', headers: headers2 })).json().videoQuality).toBe(360);
     await again.close();
@@ -83,7 +83,7 @@ describe('video quality', () => {
 describe('buffer length', () => {
   it('is chosen in Settings, refused when not offered, and given to the player', async () => {
     const app = await buildApp({ cfg: makeCfg({ dataDir: tmp() }), store: store(clock().now), logger: false });
-    const login = await app.inject({ method: 'POST', url: '/api/login', payload: { password: 'pw-123' } });
+    const login = await app.inject({ method: 'POST', url: '/api/login', payload: { password: '123456' } });
     const headers = { cookie: `tp_session=${login.cookies.find((x) => x.name === 'tp_session').value}` };
     const post = (payload) => app.inject({ method: 'POST', url: '/api/settings', payload, headers });
     expect((await app.inject({ url: '/api/settings', headers })).json().bufferSec).toBe(60);

@@ -21,7 +21,7 @@ async function setup() {
     audioResolve: async () => { resolves++; return AUDIO_URL; },
   });
   const login = async () => {
-    const r = await app.inject({ method: 'POST', url: '/api/login', payload: { password: 'pw-123' } });
+    const r = await app.inject({ method: 'POST', url: '/api/login', payload: { password: '123456' } });
     expect(r.statusCode).toBe(200);
     const ck = r.cookies.find((x) => x.name === 'tp_session');
     expect(ck.httpOnly).toBe(true);

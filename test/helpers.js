@@ -4,7 +4,7 @@ export const SECRET = 'x'.repeat(40);
 
 export function makeCfg(over = {}) {
   return {
-    appPassword: 'pw-123', appSecret: SECRET, googleClientId: 'cid', googleClientSecret: 'csecret',
+    appPassword: '123456', appSecret: SECRET, googleClientId: 'cid', googleClientSecret: 'csecret',
     cookieSecure: false, audioEnabled: true, videoStreamEnabled: true, feedCacheMinutes: 20, dailyQuota: 10000,
     ytDlpPath: 'yt-dlp', ffmpegPath: 'ffmpeg',
     ...over,

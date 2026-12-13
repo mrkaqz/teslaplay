@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import { api, setQueue } from './api.js';
 import { go } from './router.js';
 import { ago, duration } from './format.js';
@@ -58,6 +58,72 @@ export function SeekBar({ time, duration = 0, loaded = 0, onSeek, onScrub }) {
       />
       <span class="small muted time-label">{mmss(shown)}{duration > 0 ? ` / ${mmss(duration)}` : ''}</span>
     </>
+  );
+}
+
+// A numpad for the PIN, big enough for the car screen; the digits of a keyboard work too.
+// With "length" it hands over the PIN as soon as that many digits are typed; without it a ✓ key
+// appears from 4 digits. "shake" (a number) shakes the dots and clears them, for a wrong PIN;
+// "clear" (a number) only clears them.
+export function PinPad({ length = 0, max = 10, min = 4, onComplete, disabled = false, shake = 0, clear = 0 }) {
+  const [pin, setPinState] = useState('');
+  const [shaking, setShaking] = useState(false);
+  // Kept here as well: keys pressed quickly come before the page has redrawn.
+  const pinRef = useRef('');
+  const setPin = (p) => { pinRef.current = p; setPinState(p); };
+
+  useEffect(() => {
+    if (!shake) return undefined;
+    setPin('');
+    setShaking(true);
+    const t = setTimeout(() => setShaking(false), 450);
+    return () => clearTimeout(t);
+  }, [shake]);
+  useEffect(() => { if (clear) setPin(''); }, [clear]);
+
+  const press = (key) => {
+    if (disabled) return;
+    const cur = pinRef.current;
+    if (key === 'back') { setPin(cur.slice(0, -1)); return; }
+    if (key === 'clear') { setPin(''); return; }
+    if (key === 'ok') { if (cur.length >= min) onComplete(cur); return; }
+    if (cur.length >= (length || max)) return;
+    const next = cur + key;
+    setPin(next);
+    if (length && next.length === length) onComplete(next);
+  };
+
+  useEffect(() => {
+    const onKey = (e) => {
+      if (e.target?.tagName === 'INPUT' || e.target?.tagName === 'TEXTAREA') return;
+      if (/^\d$/.test(e.key)) press(e.key);
+      else if (e.key === 'Backspace') press('back');
+      else if (e.key === 'Escape') press('clear');
+      else if (e.key === 'Enter' && !length) press('ok');
+      else return;
+      e.preventDefault();
+    };
+    addEventListener('keydown', onKey);
+    return () => removeEventListener('keydown', onKey);
+  });
+
+  const dots = length || Math.max(min, pin.length);
+  return (
+    <div class={`pinpad${disabled ? ' off' : ''}`}>
+      <div class={`pin-dots${shaking ? ' shake' : ''}`} aria-label={`${pin.length} digits`}>
+        {Array.from({ length: dots }, (_, i) => <span key={i} class={i < pin.length ? 'on' : ''} />)}
+      </div>
+      <div class="pin-keys">
+        {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((k) => (
+          <button type="button" key={k} class="btn" disabled={disabled} onClick={() => press(k)}>{k}</button>
+        ))}
+        <button type="button" class="btn" disabled={disabled || !pin} onClick={() => press('back')} aria-label="ลบ">⌫</button>
+        <button type="button" class="btn" disabled={disabled} onClick={() => press('0')}>0</button>
+        {length
+          ? <button type="button" class="btn" disabled={disabled || !pin} onClick={() => press('clear')} aria-label="ล้าง">✕</button>
+          : <button type="button" class="btn primary" disabled={disabled || pin.length < min} onClick={() => press('ok')} aria-label="ตกลง">✓</button>}
+      </div>
+    </div>
   );
 }
 

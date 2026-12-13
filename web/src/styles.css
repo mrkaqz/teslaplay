@@ -131,3 +131,16 @@ main { padding: 8px 24px 60px; max-width: 1900px; margin: 0 auto; }
 .driver-row form { display: flex; gap: 8px; flex: 1; }
 .driver-name { flex: 1 1 140px; overflow-wrap: anywhere; }
 .driver-row .btn { padding: 8px 12px; min-height: 0; font-size: 14px; }
+
+/* PIN numpad */
+.pinpad { display: flex; flex-direction: column; align-items: center; gap: 18px; margin: 12px 0; }
+.pin-dots { display: flex; gap: 14px; min-height: 22px; }
+.pin-dots span { width: 18px; height: 18px; border-radius: 50%; border: 2px solid var(--muted); }
+.pin-dots span.on { background: var(--text); border-color: var(--text); }
+.pin-dots.shake { animation: pin-shake .4s; }
+.pin-dots.shake span { border-color: var(--accent); }
+@keyframes pin-shake { 20%, 60% { transform: translateX(-10px); } 40%, 80% { transform: translateX(10px); } }
+.pin-keys { display: grid; grid-template-columns: repeat(3, 88px); gap: 12px; }
+.pin-keys .btn { min-height: 76px; font-size: 30px; font-weight: 600; border-radius: 18px; }
+.pinpad.off .pin-keys { opacity: .5; }
+.login { text-align: center; }

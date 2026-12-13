@@ -63,7 +63,7 @@ describe('debug log', () => {
     const post = (url, payload, headers) => app.inject({ method: 'POST', url, payload, headers });
     const report = { id: 'BBBBBBBBBBB', event: 'start', mode: 'youtube', position: 0, duration: 253, reason: 'not opened over https' };
     expect((await post('/api/playback', report)).statusCode).toBe(401);
-    const login = await post('/api/login', { password: 'pw-123' });
+    const login = await post('/api/login', { password: '123456' });
     const headers = { cookie: `tp_session=${login.cookies[0].value}` };
     await post('/api/playback', report, headers);
     await post('/api/playback', { ...report, event: 'playing', position: 61 }, headers);
@@ -84,7 +84,7 @@ describe('debug log', () => {
       videoResolve: async () => { throw new Error(`403 Forbidden ${URL_V}`); },
     });
     expect((await app.inject('/api/debug')).statusCode).toBe(401);
-    const login = await app.inject({ method: 'POST', url: '/api/login', payload: { password: 'pw-123' } });
+    const login = await app.inject({ method: 'POST', url: '/api/login', payload: { password: '123456' } });
     const cookie = `tp_session=${login.cookies.find((x) => x.name === 'tp_session').value}`;
     await app.inject({ url: '/api/stream/BBBBBBBBBBB', headers: { cookie } });
     const { text } = (await app.inject({ url: '/api/debug', headers: { cookie } })).json();

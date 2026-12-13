@@ -22,7 +22,7 @@ async function setup(s = store()) {
   // The client is stored as the settings page does it, so it can be changed there.
   s.setSecret('settings', { googleClientId: 'cid', googleClientSecret: 'csecret' });
   const app = await buildApp({ cfg: makeCfg({ googleClientId: '', googleClientSecret: '' }), store: s, fetch, logger: false });
-  const login = await app.inject({ method: 'POST', url: '/api/login', payload: { password: 'pw-123' } });
+  const login = await app.inject({ method: 'POST', url: '/api/login', payload: { password: '123456' } });
   const jar = { tp_session: login.cookies[0].value };
   const call = async (method, url, payload) => {
     const r = await app.inject({ method, url, payload, cookies: jar });
