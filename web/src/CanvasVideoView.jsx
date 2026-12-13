@@ -3,19 +3,10 @@ import { createCanvasPlayer } from './canvasEngine.js';
 import { note } from './log.js';
 import { api } from './api.js';
 import { downloadLabel, waitForDownload } from './download.js';
+import { SeekBar } from './components.jsx';
 
 const SYNC_KEY = 'tp:syncMs';
 const storedSync = () => Number(localStorage.getItem(SYNC_KEY)) || 0;
-
-const mmss = (t) => {
-  const s = Math.max(0, Math.floor(t || 0));
-  const h = Math.floor(s / 3600);
-  const m = Math.floor((s % 3600) / 60);
-  const r = s % 60;
-  return h > 0
-    ? `${h}:${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`
-    : `${m}:${String(r).padStart(2, '0')}`;
-};
 
 export function CanvasVideoView({ id, duration = 0, start, posRef, bufferSec = 60, onEnded, onFallback }) {
   const stageRef = useRef(null);
@@ -113,9 +104,6 @@ export function CanvasVideoView({ id, duration = 0, start, posRef, bufferSec = 6
   };
 
   const shownTime = scrub ?? time;
-  const maxDur = duration > 0 ? duration : Math.max(100, Math.ceil(shownTime));
-  const playedPct = Math.min(100, (100 * shownTime) / maxDur);
-  const loadedPct = Math.max(playedPct, Math.min(100, (100 * loaded) / maxDur));
 
   return (
     <div class="video video-stage" ref={stageRef}>
@@ -165,25 +153,7 @@ export function CanvasVideoView({ id, duration = 0, start, posRef, bufferSec = 6
         <button class="btn" onClick={togglePlay}>{status === 'playing' ? '❚❚' : '▶'}</button>
         <button class="btn" onClick={() => seekTo(shownTime - 15)}>−15</button>
         <button class="btn" onClick={() => seekTo(shownTime + 30)}>+30</button>
-        <input
-          class="scrubber"
-          // One bar: played in red, loaded ahead in grey, like YouTube's.
-          style={{ '--track': `linear-gradient(to right, var(--accent) ${playedPct}%, var(--loaded) ${playedPct}%, var(--loaded) ${loadedPct}%, var(--panel2) ${loadedPct}%)` }}
-          type="range"
-          min={0}
-          max={maxDur}
-          step={1}
-          value={Math.min(maxDur, Math.floor(shownTime))}
-          onInput={(e) => setScrub(Number(e.currentTarget.value))}
-          onChange={(e) => {
-            const v = Number(e.currentTarget.value);
-            setScrub(null);
-            seekTo(v);
-          }}
-        />
-        <span class="small muted time-label">
-          {mmss(shownTime)}{duration > 0 ? ` / ${mmss(duration)}` : ''}
-        </span>
+        <SeekBar time={time} duration={duration} loaded={loaded} onSeek={seekTo} onScrub={setScrub} />
         <button class="btn" onClick={() => setSyncOpen(!syncOpen)}>ซิงค์</button>
         <button class="btn" onClick={toggleFs}>{isFs ? '✕' : '⛶'}</button>
       </div>

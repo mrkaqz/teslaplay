@@ -18,6 +18,49 @@ export function useApi(path, deps = [path]) {
   return state;
 }
 
+// 1:05 or 1:02:05
+export const mmss = (t) => {
+  const s = Math.max(0, Math.floor(t || 0));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const r = s % 60;
+  return h > 0
+    ? `${h}:${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`
+    : `${m}:${String(r).padStart(2, '0')}`;
+};
+
+// The seek bar of both players: played in red and loaded ahead in grey on one bar, like
+// YouTube's. Dragging moves only the time shown; letting go seeks. onScrub reports the time
+// being dragged to (null when let go), for controls that act on the time shown.
+export function SeekBar({ time, duration = 0, loaded = 0, onSeek, onScrub }) {
+  const [scrub, setScrub] = useState(null);
+  const shown = scrub ?? time;
+  const max = duration > 0 ? duration : Math.max(100, Math.ceil(shown));
+  const played = Math.min(100, (100 * shown) / max);
+  const ahead = Math.max(played, Math.min(100, (100 * loaded) / max));
+  const drag = (v) => { setScrub(v); onScrub?.(v); };
+  return (
+    <>
+      <input
+        class="scrubber"
+        style={{ '--track': `linear-gradient(to right, var(--accent) ${played}%, var(--loaded) ${played}%, var(--loaded) ${ahead}%, var(--panel2) ${ahead}%)` }}
+        type="range"
+        min={0}
+        max={max}
+        step={1}
+        value={Math.min(max, Math.floor(shown))}
+        onInput={(e) => drag(Number(e.currentTarget.value))}
+        onChange={(e) => {
+          const v = Number(e.currentTarget.value);
+          drag(null);
+          onSeek(v);
+        }}
+      />
+      <span class="small muted time-label">{mmss(shown)}{duration > 0 ? ` / ${mmss(duration)}` : ''}</span>
+    </>
+  );
+}
+
 export const Loading = () => <div class="center muted"><div class="spinner" />กำลังโหลด…</div>;
 
 export function ErrorBox({ error }) {

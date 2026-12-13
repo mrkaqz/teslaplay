@@ -78,7 +78,12 @@ main { padding: 8px 24px 60px; max-width: 1900px; margin: 0 auto; }
 .canvas-overlay > * { pointer-events: auto; }
 .canvas-controls { display: flex; align-items: center; gap: 8px; padding: 8px 12px; background: rgba(14,15,18,.9); border-top: 1px solid #22252c; flex-wrap: wrap; }
 .canvas-controls .btn { min-height: 44px; padding: 8px 14px; font-size: 17px; }
-.canvas-controls .scrubber { flex: 1 1 160px; height: 28px; cursor: pointer; -webkit-appearance: none; appearance: none; background: transparent; --loaded: #6b7079; }
+.scrubber { height: 28px; cursor: pointer; -webkit-appearance: none; appearance: none; background: transparent; --loaded: #6b7079; }
+.canvas-controls .scrubber { flex: 1 1 160px; }
+.audio-seek { display: flex; align-items: center; gap: 10px; width: min(600px, 90vw); }
+.audio-seek .scrubber { flex: 1; }
+.audio-seek .time-label { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.audio-note { font-size: 14px; }
 .scrubber::-webkit-slider-runnable-track { height: 6px; border-radius: 3px; background: var(--track, var(--panel2)); }
 .scrubber::-moz-range-track { height: 6px; border-radius: 3px; background: var(--track, var(--panel2)); }
 .scrubber::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; width: 18px; height: 18px; margin-top: -6px; border-radius: 50%; background: var(--accent); border: none; }

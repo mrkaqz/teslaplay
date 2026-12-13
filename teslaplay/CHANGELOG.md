@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.3.4
+
+- Audio-only starts at once, playing straight from the server. The whole file loads into the car in the background ("กำลังโหลดลงเครื่อง N% (ระหว่างนี้ฟังได้เลย)"), then playback moves onto that copy at the same moment, playing or paused as it was. Before, nothing played until the whole file had loaded.
+- Audio-only has a seek bar, the same as the video player: played in red, loaded in grey.
+
 ## 1.3.3
 
 - The player has 🏠 หน้าแรก, ⏮ ก่อนหน้า and ⏭ ถัดไป buttons next to ← กลับ. Previous and next follow the list the clip was opened from.
