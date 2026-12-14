@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { api, getQueue } from './api.js';
+import { api, getQueue, upNext } from './api.js';
 import { go } from './router.js';
 import { CanvasVideoView } from './CanvasVideoView.jsx';
 import { supportsWebCodecs } from './canvasEngine.js';
@@ -445,7 +445,20 @@ export function Player({ id, me }) {
   const queue = getQueue();
   const at = queue.findIndex((v) => v.id === id);
   const prevVideo = at > 0 ? queue[at - 1] : null;
-  const nextVideo = at >= 0 ? queue[at + 1] || null : null;
+  const listNext = at >= 0 ? queue[at + 1] || null : null;
+  // The shared queue (คิว) comes first: what was queued, on this screen or a phone, plays next.
+  // A video leaves the queue once it starts playing.
+  const [queued, setQueued] = useState(null);
+  const firstOther = (videos) => videos.find((v) => v.id !== id) || null;
+  useEffect(() => {
+    let alive = true;
+    upNext.list().then((videos) => {
+      if (videos.some((v) => v.id === id)) return upNext.remove(id);
+      return videos;
+    }).then((videos) => alive && setQueued(firstOther(videos)), () => {});
+    return () => { alive = false; };
+  }, [id]);
+  const nextVideo = queued || listNext;
   const openVideo = (v) => go(`/watch/${v.id}`, { replace: true });
   const next = () => {
     if (nextVideo) openVideo(nextVideo);
@@ -456,10 +469,14 @@ export function Player({ id, me }) {
   const ended = () => {
     endedRef.current = true;
     reportPlayback({ id, event: 'end', mode: shown, position: posRef.current, duration: durationRef.current });
-    // The driver chooses, in Settings, between the next one and the home page.
-    const goOn = mode === 'audio' ? me.profile?.autoplayAudio ?? true : me.profile?.autoplayVideo ?? false;
-    if (goOn && next()) return;
-    go('/');
+    // A video queued meanwhile, maybe from a phone, always plays next.
+    upNext.list().then(firstOther, () => queued).then((v) => {
+      if (v) return openVideo(v);
+      // Otherwise the driver chooses, in Settings, between the next one in the list and the home page.
+      const goOn = mode === 'audio' ? me.profile?.autoplayAudio ?? true : me.profile?.autoplayVideo ?? false;
+      if (goOn && listNext) return openVideo(listNext);
+      go('/');
+    });
   };
 
   const switchMode = (m) => {

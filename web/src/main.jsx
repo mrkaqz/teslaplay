@@ -1,14 +1,15 @@
 import { render } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
 import './styles.css';
-import { api, setQueue } from './api.js';
+import { api, setQueue, upNext } from './api.js';
 import { useRoute, go } from './router.js';
 import { Loading } from './components.jsx';
 import { Player } from './Player.jsx';
-import { Avatar, Channel, Connect, Home, Liked, Login, Playlist, Playlists, Profiles, Search, Settings, Setup, Subscriptions } from './pages.jsx';
+import { Avatar, Channel, Connect, Home, Liked, Login, Playlist, Playlists, Profiles, Queue, Search, Settings, Setup, Subscriptions } from './pages.jsx';
 
 const TABS = [
   ['/', 'หน้าแรก'],
+  ['/queue', 'คิว'],
   ['/subscriptions', 'ช่องที่ติดตาม'],
   ['/playlists', 'เพลย์ลิสต์'],
   ['/search', 'ค้นหา'],
@@ -19,6 +20,7 @@ function App() {
   const route = useRoute();
   const [me, setMe] = useState(undefined); // undefined = loading, null = need login
   const [picked, setPicked] = useState(false); // asked again every time the app is opened
+  const [queued, setQueued] = useState(0); // how many videos wait in the shared queue
   const refresh = async () => {
     try {
       const setup = await api('setup');
@@ -30,8 +32,13 @@ function App() {
     refresh();
     const on = () => setMe(null);
     addEventListener('tp:unauthorized', on);
-    return () => removeEventListener('tp:unauthorized', on);
+    const count = (e) => setQueued(e.detail.length);
+    addEventListener('tp:upnext', count);
+    return () => { removeEventListener('tp:unauthorized', on); removeEventListener('tp:upnext', count); };
   }, []);
+  // The count on the tab, for the driver picked; it changes with that driver.
+  const ready = me && !me.setup && !me.error && me.google?.connected;
+  useEffect(() => { if (ready) upNext.list().catch(() => {}); }, [ready, me?.profile?.id]);
 
   if (me === undefined) return <Loading />;
   if (me === null) return <Login onDone={refresh} />;
@@ -60,6 +67,7 @@ function App() {
     case undefined: page = <Home />; break;
     case 'subscriptions': page = <Subscriptions />; break;
     case 'channel': page = <Channel id={second} />; break;
+    case 'queue': page = <Queue />; break;
     case 'playlists': page = <Playlists />; break;
     case 'playlist': page = <Playlist id={second} />; break;
     case 'liked': page = <Liked />; break;
@@ -74,7 +82,9 @@ function App() {
     <>
       <nav class="tabs">
         {TABS.map(([path, label]) => (
-          <a key={path} href={`#${path}`} class={active === path ? 'active' : ''}>{label}</a>
+          <a key={path} href={`#${path}`} class={active === path ? 'active' : ''}>
+            {label}{path === '/queue' && queued > 0 && <span class="count">{queued}</span>}
+          </a>
         ))}
         {me.profile && (
           <button class="who" title="เปลี่ยนคนขับ" onClick={() => { setPicked(false); if (me.profiles.length < 2) go('/settings'); }}>

@@ -18,6 +18,7 @@ import { createYtDlpResolver } from './ytdlp.js';
 import { createDownloads } from './downloads.js';
 import { createDebugLog } from './debuglog.js';
 import { createHistory, WATCH_WEIGHT } from './history.js';
+import { createQueue, parseVideoId } from './queue.js';
 
 // deps lets tests swap in fakes: { store, fetch, audioResolve, videoResolve, liveResolve, spawnFfmpeg, now, staticDir }
 export async function buildApp({ cfg, store, fetch = globalThis.fetch, audioResolve, videoResolve, liveResolve, spawnFfmpeg, spawnYtDlp, now, staticDir, logger = true, debug = createDebugLog() }) {
@@ -44,6 +45,7 @@ export async function buildApp({ cfg, store, fetch = globalThis.fetch, audioReso
   const google = createGoogle({ cfg, store, fetch, now });
   const profiles = createProfiles({ store });
   const history = createHistory({ store, now });
+  const queue = createQueue({ store });
   const adding = new Set(); // ids of drivers who are signing in and have no profile yet
 
   // Which driver this device picked; the first one until it picks.
@@ -245,6 +247,7 @@ export async function buildApp({ cfg, store, fetch = globalThis.fetch, audioReso
   app.delete('/api/profiles/:id', driver(async (p) => {
     await google.for(p.id).signOut();
     history.forget(p.id);
+    queue.forget(p.id);
     profiles.remove(p.id);
     log(`driver removed: ${p.name}`);
     return { ok: true };
@@ -402,6 +405,25 @@ export async function buildApp({ cfg, store, fetch = globalThis.fetch, audioReso
   });
   app.get('/api/video/:id', async (req, reply) => (
     ID_RE.test(req.params.id) ? { video: await yt(req).video(req.params.id) } : bad(reply, 'video id')));
+
+  // ---- the queue: videos to play next, shared by the driver's phone and car ----
+  app.get('/api/queue', async (req) => ({ videos: queue.list(currentId(req)) }));
+  app.post('/api/queue', async (req, reply) => {
+    const id = parseVideoId(req.body?.id ?? req.body?.url);
+    if (!id) return reply.code(400).send({ error: 'Not a YouTube video link' });
+    const video = await yt(req).video(id);
+    if (!video) return reply.code(404).send({ error: 'Video not found' });
+    const videos = queue.add(currentId(req), video);
+    if (!videos) return reply.code(400).send({ error: 'The queue is full' });
+    log(`queued ${label(id)}`);
+    return { videos };
+  });
+  app.put('/api/queue', async (req, reply) => {
+    const videos = queue.reorder(currentId(req), req.body?.ids);
+    return videos ? { videos } : reply.code(400).send({ error: 'The queue changed; reload it' });
+  });
+  app.delete('/api/queue', async (req) => ({ videos: queue.clear(currentId(req)) }));
+  app.delete('/api/queue/:id', async (req) => ({ videos: queue.remove(currentId(req), req.params.id) }));
 
   app.get('/api/audio/:id', async (req, reply) => {
     if (!cfg.audioEnabled) return reply.code(404).send({ error: 'audio mode is off' });

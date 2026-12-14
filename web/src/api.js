@@ -21,3 +21,14 @@ export async function api(path, { method = 'GET', body } = {}) {
 let queue = [];
 export const setQueue = (videos) => { queue = videos.map((v) => ({ id: v.id, title: v.title, channelTitle: v.channelTitle, thumb: v.thumb, live: v.live })); };
 export const getQueue = () => queue;
+
+// The shared queue (คิว): videos to play next, kept on the server so the phone and the car see
+// the same one. Every change tells the page with a 'tp:upnext' event carrying the new list.
+const told = (d) => { window.dispatchEvent(new CustomEvent('tp:upnext', { detail: d.videos })); return d.videos; };
+export const upNext = {
+  list: () => api('queue').then(told),
+  add: (url) => api('queue', { method: 'POST', body: { url } }).then(told),
+  remove: (id) => api(`queue/${encodeURIComponent(id)}`, { method: 'DELETE' }).then(told),
+  reorder: (ids) => api('queue', { method: 'PUT', body: { ids } }).then(told),
+  clear: () => api('queue', { method: 'DELETE' }).then(told),
+};

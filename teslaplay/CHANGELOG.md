@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.5.0
+
+- A **Queue** tab (คิว) with a box to paste a YouTube link, so a video found on the phone plays next in the car: open TeslaPlay on the phone, pick the same driver, and paste. Every link form works: watch, youtu.be, m. and music., shorts, live.
+- Every video card has a **+ คิว** button. The Queue page moves videos up and down, removes them, clears the queue, and plays it from the top. It refreshes every 5 seconds, so a link pasted on the phone shows up in the car.
+- When a video ends, the first one in the queue always plays next; with an empty queue it goes on through the list it was opened from, as set in Settings. ⏭ also takes the queue first. A video leaves the queue once it starts.
+- The queue is kept on the server for each driver, shared by every device that picked that driver, up to 100 videos.
+
 ## 1.4.1
 
 - Includes 1.4.0, which was never published: its image failed a check in the build.

@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { api, setQueue } from './api.js';
+import { api, setQueue, upNext } from './api.js';
 import { go } from './router.js';
 import { clientLog } from './log.js';
 import { ErrorBox, Loading, PagedVideos, PinPad, VideoGrid, mmss, useApi } from './components.jsx';
+import { duration } from './format.js';
 
 // How long until the lock ends, in words: 4:59, or 6 วัน 23 ชม. for a ban.
 const waitText = (sec) => {
@@ -431,6 +432,90 @@ export function Home() {
       {data?.live?.length > 0 && (<><h2>🔴 กำลังไลฟ์</h2><VideoGrid videos={data.live} /></>)}
       {data && <><h2>แนะนำสำหรับคุณ</h2><VideoGrid videos={data.videos} emptyText="ยังไม่มีวิดีโอใหม่" /></>}
       {data?.shorts?.length > 0 && (<><h2>Shorts</h2><VideoGrid videos={data.shorts} shorts /></>)}
+    </>
+  );
+}
+
+// The shared queue: paste a YouTube link (on the phone too), reorder, remove, play.
+export function Queue() {
+  const [videos, setVideos] = useState(null);
+  const [link, setLink] = useState('');
+  const [msg, setMsg] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
+
+  useEffect(() => {
+    const on = (e) => setVideos(e.detail);
+    addEventListener('tp:upnext', on);
+    // A link pasted on another device shows up here within a few seconds.
+    const load = () => upNext.list().then(() => setError(null), setError);
+    load();
+    const timer = setInterval(load, 5000);
+    return () => { removeEventListener('tp:upnext', on); clearInterval(timer); };
+  }, []);
+
+  const add = async (text = link) => {
+    if (!text.trim() || busy) return;
+    setBusy(true); setMsg('');
+    try {
+      const before = videos?.length || 0;
+      const after = await upNext.add(text.trim());
+      setLink('');
+      setMsg(after.length > before ? 'เพิ่มในคิวแล้ว' : 'วิดีโอนี้อยู่ในคิวแล้ว');
+    } catch (e) {
+      setMsg(e.status === 400 && /link/.test(e.message) ? 'ลิงก์นี้ไม่ใช่วิดีโอ YouTube' : e.status === 404 ? 'ไม่พบวิดีโอนี้' : e.message);
+    }
+    setBusy(false);
+  };
+  const act = (p) => p.catch((e) => { setMsg(e.message); upNext.list().catch(() => {}); });
+  const move = (i, by) => {
+    const ids = videos.map((v) => v.id);
+    [ids[i], ids[i + by]] = [ids[i + by], ids[i]];
+    act(upNext.reorder(ids));
+  };
+  const play = (i) => { setQueue(videos); go(`/watch/${videos[i].id}`); };
+
+  return (
+    <>
+      <h2>คิว</h2>
+      <div class="searchbar queue-paste">
+        <input
+          type="url" inputmode="url" placeholder="วางลิงก์ YouTube" value={link}
+          onInput={(e) => setLink(e.target.value)}
+          onKeyDown={(e) => e.key === 'Enter' && add()}
+          onPaste={(e) => { const t = e.clipboardData?.getData('text'); if (t) { e.preventDefault(); add(t); } }}
+        />
+        <button class="btn primary" onClick={() => add()} disabled={busy || !link.trim()}>เพิ่ม</button>
+      </div>
+      {msg && <p class="muted">{msg}</p>}
+      <ErrorBox error={error} />
+      {videos === null ? <Loading /> : videos.length === 0 ? (
+        <div class="center muted">คิวว่าง · วางลิงก์ด้านบน หรือกด “+ คิว” ที่วิดีโอ<br />เมื่อคิวว่าง จะเล่นต่อตามรายการที่เปิดมา</div>
+      ) : (
+        <>
+          <div class="queue-actions">
+            <button class="btn primary" onClick={() => play(0)}>▶ เล่นคิว</button>
+            <button class="btn" onClick={() => confirm('ล้างคิวทั้งหมด?') && act(upNext.clear())}>ล้างคิว</button>
+          </div>
+          <ol class="queue-list">
+            {videos.map((v, i) => (
+              <li key={v.id}>
+                <button class="queue-video" onClick={() => play(i)}>
+                  <span class="thumb"><img src={v.thumb} alt="" loading="lazy" referrerpolicy="no-referrer" />
+                    {v.live ? <span class="badge live">LIVE</span> : v.duration ? <span class="badge">{duration(v.duration)}</span> : null}
+                  </span>
+                  <span class="queue-text"><span class="title">{v.title || v.id}</span><span class="meta">{v.channelTitle}</span></span>
+                </button>
+                <div class="queue-tools">
+                  <button class="btn" disabled={i === 0} onClick={() => move(i, -1)} title="เลื่อนขึ้น">▲</button>
+                  <button class="btn" disabled={i === videos.length - 1} onClick={() => move(i, 1)} title="เลื่อนลง">▼</button>
+                  <button class="btn" onClick={() => act(upNext.remove(v.id))} title="เอาออก">✕</button>
+                </div>
+              </li>
+            ))}
+          </ol>
+        </>
+      )}
     </>
   );
 }

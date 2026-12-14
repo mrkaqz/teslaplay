@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { api, setQueue } from './api.js';
+import { api, setQueue, upNext } from './api.js';
 import { go } from './router.js';
 import { ago, duration } from './format.js';
 
@@ -139,6 +139,22 @@ export function ErrorBox({ error }) {
   );
 }
 
+// Adds a video to the shared queue; shows it is there once added.
+function QueueButton({ id }) {
+  const [state, setState] = useState(''); // '', 'busy', 'done', 'error'
+  const add = async (e) => {
+    e.stopPropagation();
+    if (state === 'busy' || state === 'done') return;
+    setState('busy');
+    try { await upNext.add(id); setState('done'); } catch { setState('error'); }
+  };
+  return (
+    <button class={`queue-add ${state}`} onClick={add} title="เพิ่มในคิว">
+      {state === 'done' ? '✓ ในคิว' : state === 'busy' ? '…' : state === 'error' ? '⚠ ลองใหม่' : '+ คิว'}
+    </button>
+  );
+}
+
 export function VideoGrid({ videos, emptyText = 'ไม่มีวิดีโอ', shorts = false }) {
   if (!videos?.length) return <div class="center muted">{emptyText}</div>;
   // The whole list, so the player can go back as well as on.
@@ -146,7 +162,8 @@ export function VideoGrid({ videos, emptyText = 'ไม่มีวิดีโ�
   return (
     <div class={shorts ? 'grid shorts' : 'grid'}>
       {videos.map((v, i) => (
-        <button class="card" key={v.id} onClick={() => open(i)}>
+        <div class="card-wrap" key={v.id}>
+        <button class="card" onClick={() => open(i)}>
           <div class="thumb">
             <img src={v.thumb} alt="" loading="lazy" referrerpolicy="no-referrer" />
             {v.live ? <span class="badge live">LIVE</span> : v.duration ? <span class="badge">{duration(v.duration)}</span> : null}
@@ -159,6 +176,8 @@ export function VideoGrid({ videos, emptyText = 'ไม่มีวิดีโ�
             {v.published && !v.live ? ` · ${ago(v.published)}` : ''}
           </div>
         </button>
+        <QueueButton id={v.id} />
+        </div>
       ))}
     </div>
   );

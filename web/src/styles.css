@@ -144,3 +144,27 @@ main { padding: 8px 24px 60px; max-width: 1900px; margin: 0 auto; }
 .pin-keys .btn { min-height: 76px; font-size: 30px; font-weight: 600; border-radius: 18px; }
 .pinpad.off .pin-keys { opacity: .5; }
 .login { text-align: center; }
+
+/* The shared queue */
+.tabs .count { margin-left: 8px; min-width: 28px; padding: 0 8px; border-radius: 999px; background: var(--accent); color: #fff; font-size: 16px; font-weight: 700; line-height: 28px; text-align: center; }
+.card-wrap { position: relative; }
+.card-wrap > .card { width: 100%; }
+.queue-add { position: absolute; top: 8px; right: 8px; padding: 8px 14px; min-height: 44px; border: 0; border-radius: 999px; background: rgba(0,0,0,.75); color: #fff; font: inherit; font-size: 17px; font-weight: 600; cursor: pointer; }
+.queue-add.done { background: rgba(30,120,60,.9); }
+.queue-add.error { background: var(--accent); }
+.queue-paste input { flex: 1; }
+.queue-actions { display: flex; gap: 12px; margin: 16px 0; flex-wrap: wrap; }
+.queue-list { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 12px; max-width: 1100px; }
+.queue-list li { display: flex; align-items: center; gap: 12px; background: var(--panel); border-radius: 12px; padding: 10px; }
+.queue-video { flex: 1; min-width: 0; display: flex; align-items: center; gap: 14px; background: none; border: 0; padding: 0; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.queue-video .thumb { flex: 0 0 180px; }
+.queue-text { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.queue-text .title { font-weight: 600; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.queue-text .meta { color: var(--muted); font-size: 16px; }
+.queue-tools { display: flex; gap: 8px; }
+.queue-tools .btn { min-width: 56px; min-height: 56px; padding: 0; font-size: 20px; }
+@media (max-width: 640px) {
+  .queue-list li { flex-direction: column; align-items: stretch; }
+  .queue-video .thumb { flex-basis: 120px; }
+  .queue-tools { justify-content: flex-end; }
+}
