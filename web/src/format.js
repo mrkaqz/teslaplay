@@ -14,3 +14,7 @@ export function ago(iso) {
   if (d < 86400 * 365) return `${Math.round(d / (86400 * 30))} เดือนที่แล้ว`;
   return `${Math.round(d / (86400 * 365))} ปีที่แล้ว`;
 }
+
+// Bangkok time, whatever timezone this runs in: 2026-12-15 20:26:31.123 +07. Thailand has no
+// daylight saving, so it is always 7 hours ahead of UTC.
+export const bangkokTime = (ms = Date.now()) => `${new Date(ms + 7 * 3600_000).toISOString().slice(0, -1).replace('T', ' ')} +07`;

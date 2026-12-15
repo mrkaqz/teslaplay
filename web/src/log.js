@@ -1,5 +1,7 @@
 // What happens in this browser. Kept for the debug log on the Settings page, and sent to the
 // server so it also shows in the container log.
+import { bangkokTime } from './format.js';
+
 const lines = [];
 
 // Plain fetch: a failed report must never disturb the app.
@@ -12,7 +14,7 @@ const send = (path, body) => {
 export const reportPlayback = (report) => send('playback', report);
 
 export function note(message) {
-  lines.push(`${new Date().toISOString()} ${String(message).slice(0, 300)}`);
+  lines.push(`${bangkokTime()} ${String(message).slice(0, 300)}`);
   if (lines.length > 50) lines.shift();
   send('client-log', { message: String(message).slice(0, 300) });
 }

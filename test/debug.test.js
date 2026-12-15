@@ -92,3 +92,13 @@ describe('debug log', () => {
     expect(text).not.toContain('SECRET');
   });
 });
+
+describe('log times', () => {
+  it('are Bangkok time, over midnight too, on the server and in the browser', async () => {
+    const log = createDebugLog({ now: () => Date.UTC(2026, 11, 15, 17, 5, 9, 42) });
+    log.add('hello');
+    expect(log.text()).toBe('2026-12-16 00:05:09.042 +07 hello');
+    const { bangkokTime } = await import('../web/src/format.js');
+    expect(bangkokTime(Date.UTC(2026, 11, 15, 13, 26, 0))).toBe('2026-12-15 20:26:00.000 +07');
+  });
+});

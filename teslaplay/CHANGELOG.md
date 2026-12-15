@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.5.1
+
+- Log times are in Bangkok time (+07) instead of UTC, in the add-on log and in Settings → Debug log.
+
 ## 1.5.0
 
 - A **Queue** tab (คิว) with a box to paste a YouTube link, so a video found on the phone plays next in the car: open TeslaPlay on the phone, pick the same driver, and paste. Every link form works: watch, youtu.be, m. and music., shorts, live.

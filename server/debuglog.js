@@ -9,11 +9,15 @@ export function redact(text) {
     .replace(/[0-9a-f]*(?::[0-9a-f]*){2,}/gi, (m) => (m.includes('::') || m.split(':').length >= 5 ? '<ip>' : m));
 }
 
+// Bangkok time, whatever timezone this runs in: 2026-12-15 20:26:31.123 +07. Thailand has no
+// daylight saving, so it is always 7 hours ahead of UTC.
+export const bangkokTime = (ms = Date.now()) => `${new Date(ms + 7 * 3600_000).toISOString().slice(0, -1).replace('T', ' ')} +07`;
+
 export function createDebugLog({ max = 600, now = () => Date.now(), echo } = {}) {
   const lines = [];
   return {
     add(message) {
-      const line = `${new Date(now()).toISOString()} ${redact(message).replace(/[\r\n]+/g, ' ').slice(0, 600)}`;
+      const line = `${bangkokTime(now())} ${redact(message).replace(/[\r\n]+/g, ' ').slice(0, 600)}`;
       echo?.(line);
       lines.push(line);
       if (lines.length > max) lines.shift();
