@@ -5,7 +5,9 @@ import { CanvasVideoView } from './CanvasVideoView.jsx';
 import { supportsWebCodecs } from './canvasEngine.js';
 import { note, reportPlayback } from './log.js';
 import { downloadLabel, fetchWhole, waitForDownload } from './download.js';
-import { SeekBar, mmss } from './components.jsx';
+import { SeekBar, Transport, mmss, useControl, useQueued } from './components.jsx';
+import { useDevice } from './device.js';
+import { afterEnd, chooseNext, leavesQueue } from './playback.js';
 
 let ytReady;
 function loadYouTubeApi() {
@@ -56,7 +58,7 @@ function IFrameVideoView({ id, start, posRef, onEnded }) {
   return <div class="video" ref={host} />;
 }
 
-function AudioView({ video, start, posRef, onEnded, onNext }) {
+function AudioView({ video, start, posRef, onEnded, onNext, onPrev, hasNext, hasPrev, onControl }) {
   const el = useRef(null);
   const [playing, setPlaying] = useState(false);
   const [needTap, setNeedTap] = useState(false);
@@ -190,6 +192,7 @@ function AudioView({ video, start, posRef, onEnded, onNext }) {
     a.currentTime = t;
   };
   const skip = (s) => seek(steady.current + s);
+  useControl(onControl, playing, toggle);
 
   // An end well before the video's length is the browser losing its place, not the end: seen in
   // the car right after jumping to where the video was. Play on from the other source.
@@ -235,14 +238,10 @@ function AudioView({ video, start, posRef, onEnded, onNext }) {
       {video.thumb && <img class="cover" src={video.thumb} alt="" referrerpolicy="no-referrer" />}
       <div class="audio-title">{video.title}</div>
       <div class="muted">{video.channelTitle}</div>
-      <div class="audio-seek">
-        <SeekBar time={time} duration={len} loaded={loaded} onSeek={seek} />
-      </div>
       <div class="audio-controls">
-        <button class="btn round" onClick={() => skip(-15)}>−15</button>
-        <button class="btn round primary huge" onClick={toggle}>{playing ? '❚❚' : '▶'}</button>
-        <button class="btn round" onClick={() => skip(30)}>+30</button>
-        <button class="btn round" onClick={onNext}>⏭</button>
+        <Transport playing={playing} onToggle={toggle} onSkip={skip} onPrev={onPrev} onNext={onNext} hasPrev={hasPrev} hasNext={hasNext}>
+          <SeekBar time={time} duration={len} loaded={loaded} onSeek={seek} />
+        </Transport>
       </div>
       {loading && <><div class="spinner" /><p class="muted">{loading}</p></>}
       {!loading && copy && (
@@ -266,7 +265,7 @@ const CONNECT_SEC = 30; // the first sound of a connection may take this long (y
 const MAX_TRIES = 5; // reconnects in a row before giving up
 const GOOD_SEC = 30; // playing this long resets the count
 
-function LiveAudioView({ video, posRef }) {
+function LiveAudioView({ video, posRef, onControl }) {
   const el = useRef(null);
   const [src, setSrc] = useState(null);
   const [playing, setPlaying] = useState(false);
@@ -386,6 +385,7 @@ function LiveAudioView({ video, posRef }) {
     setStatus('กำลังเชื่อมต่อไลฟ์…');
     connect();
   };
+  useControl(onControl, playing, toggle);
 
   return (
     <div class="audio-view">
@@ -420,7 +420,11 @@ function LiveAudioView({ video, posRef }) {
   );
 }
 
-export function Player({ id, me }) {
+// "full": the whole player, on the /watch page. Otherwise the same player stays mounted as a bar
+// at the bottom of every other page, so the sound carries on while the driver looks for the next
+// video. "onSelect" moves to another video without opening the full player; "onClose" stops.
+export function Player({ id, me, full = true, onSelect, onClose }) {
+  const phone = useDevice() === 'phone';
   // What the server said about the clip; until then, what the list it was opened from said.
   const [loaded, setVideo] = useState(null);
   const listed = getQueue().find((v) => v.id === id);
@@ -432,6 +436,7 @@ export function Player({ id, me }) {
   const [useFallback, setUseFallback] = useState(false);
   const posRef = useRef(0);
   const [start, setStart] = useState(0);
+  const [ctl, setCtl] = useState(null); // { playing, toggle } of the view, for the bar at the bottom
 
   useEffect(() => { posRef.current = 0; setStart(0); setUseFallback(false); }, [id]);
 
@@ -442,40 +447,43 @@ export function Player({ id, me }) {
   }, [id]);
 
   // The list the video was opened from: previous and next move along it.
-  const queue = getQueue();
-  const at = queue.findIndex((v) => v.id === id);
-  const prevVideo = at > 0 ? queue[at - 1] : null;
-  const listNext = at >= 0 ? queue[at + 1] || null : null;
+  const list = getQueue();
+  const at = list.findIndex((v) => v.id === id);
+  const prevVideo = at > 0 ? list[at - 1] : null;
   // The shared queue (คิว) comes first: what was queued, on this screen or a phone, plays next.
-  // A video leaves the queue once it starts playing.
-  const [queued, setQueued] = useState(null);
-  const firstOther = (videos) => videos.find((v) => v.id !== id) || null;
+  const shared = useQueued();
+  const next = chooseNext({ id, queue: shared, list });
+  // A video leaves the queue once the car starts playing it; a phone leaves the queue alone.
   useEffect(() => {
     let alive = true;
-    upNext.list().then((videos) => {
-      if (videos.some((v) => v.id === id)) return upNext.remove(id);
-      return videos;
-    }).then((videos) => alive && setQueued(firstOther(videos)), () => {});
+    upNext.list().then((videos) => (alive && leavesQueue({ id, queue: videos, phone }) ? upNext.remove(id) : null)).catch(() => {});
     return () => { alive = false; };
   }, [id]);
-  const nextVideo = queued || listNext;
-  const openVideo = (v) => go(`/watch/${v.id}`, { replace: true });
-  const next = () => {
-    if (nextVideo) openVideo(nextVideo);
-    return !!nextVideo;
-  };
+  // A video sent from a phone shows up as the next one within a few seconds.
+  useEffect(() => {
+    const timer = setInterval(() => upNext.list().catch(() => {}), 5000);
+    return () => clearInterval(timer);
+  }, []);
+
+  const openVideo = (v) => (full ? go(`/watch/${v.id}`, { replace: true }) : onSelect?.(v.id));
+  // Nothing next: the full player says so by disabling the button; the bar has nothing to show.
+  const goNext = () => (next.video ? openVideo(next.video) : onClose?.());
+  const goPrev = () => prevVideo && openVideo(prevVideo);
   // Back to the page the player was opened from; straight home if it was opened directly.
   const back = () => (history.length > 1 ? history.back() : go('/'));
   const ended = () => {
     endedRef.current = true;
     reportPlayback({ id, event: 'end', mode: shown, position: posRef.current, duration: durationRef.current });
-    // A video queued meanwhile, maybe from a phone, always plays next.
-    upNext.list().then(firstOther, () => queued).then((v) => {
-      if (v) return openVideo(v);
-      // Otherwise the driver chooses, in Settings, between the next one in the list and the home page.
+    // A video queued meanwhile, maybe from a phone, always plays next; the list only if the
+    // driver chose that in Settings.
+    upNext.list().catch(() => shared).then((queue) => {
       const goOn = mode === 'audio' ? me.profile?.autoplayAudio ?? true : me.profile?.autoplayVideo ?? false;
-      if (goOn && listNext) return openVideo(listNext);
-      go('/');
+      const v = afterEnd(chooseNext({ id, queue, list: getQueue() }), goOn);
+      if (v) return openVideo(v);
+      // Nothing more to play: the bar goes away, and the full player returns home.
+      onClose?.();
+      if (full) go('/');
+      return null;
     });
   };
 
@@ -518,31 +526,61 @@ export function Player({ id, me }) {
     };
   }, [id, shown]);
 
+  const nav = { onPrev: goPrev, onNext: goNext, hasPrev: !!prevVideo, hasNext: !!next.video };
+  const yt = shown === 'youtube';
+  // The YouTube player has no controls of ours, so in the bar it stays as a small picture.
+  const cls = `player${full ? '' : ' mini'}${!full && yt ? ' yt' : ''}`;
+
   return (
-    <div class="player">
-      <div class="modebar">
-        <div class="nav">
+    <div class={cls}>
+      {full && (
+        <div class="modebar">
           <button class="btn" onClick={back} title="กลับไปหน้าที่เปิดมา">← กลับ</button>
-          <button class="btn" onClick={() => go('/')} title="หน้าแรก">🏠 หน้าแรก</button>
-          <button class="btn" disabled={!prevVideo} onClick={() => openVideo(prevVideo)} title={prevVideo?.title || 'ไม่มีคลิปก่อนหน้า'}>⏮ ก่อนหน้า</button>
-          <button class="btn" disabled={!nextVideo} onClick={() => openVideo(nextVideo)} title={nextVideo?.title || 'ไม่มีคลิปถัดไป'}>⏭ ถัดไป</button>
+          <div class="seg">
+            <button class={`btn ${mode === 'video' ? 'primary' : ''}`} onClick={() => switchMode('video')}>📺 วิดีโอ</button>
+            {me.audioEnabled && (
+              <button class={`btn ${mode === 'audio' ? 'primary' : ''}`} onClick={() => switchMode('audio')}>🎧 เสียง<span class="long">อย่างเดียว</span></button>
+            )}
+          </div>
+          <a class="btn queue-link" href="#/queue">คิว{shared.length > 0 && <span class="count">{shared.length}</span>}</a>
         </div>
-        <div class="seg">
-          <button class={`btn ${mode === 'video' ? 'primary' : ''}`} onClick={() => switchMode('video')}>📺 วิดีโอ</button>
-          {me.audioEnabled && (
-            <button class={`btn ${mode === 'audio' ? 'primary' : ''}`} onClick={() => switchMode('audio')}>🎧 เสียงอย่างเดียว</button>
+      )}
+      <div class="stage">
+        {mode === 'video'
+          ? (useCanvas
+            ? <CanvasVideoView key={`c-${id}`} id={id} duration={video.duration} start={start} posRef={posRef} bufferSec={me.bufferSec || 60} onEnded={ended} onControl={setCtl} {...nav} onFallback={() => { setStart(posRef.current); setUseFallback(true); }} />
+            : <IFrameVideoView key={`v-${id}`} id={id} start={start} posRef={posRef} onEnded={ended} />)
+          : !known && !video?.live ? <div class="audio-view"><div class="spinner" /></div>
+          : video?.live
+            ? <LiveAudioView key={`l-${id}`} video={video} posRef={posRef} onControl={setCtl} />
+            : <AudioView key={`a-${id}`} video={video} start={start} posRef={posRef} onEnded={ended} onControl={setCtl} {...nav} />}
+        {full && yt && mode === 'video' && <Transport simple onPrev={goPrev} onNext={goNext} hasPrev={!!prevVideo} hasNext={!!next.video} />}
+      </div>
+      {full && (
+        <div class="info-row">
+          {mode === 'video' && <div class="video-info"><div class="audio-title">{video.title}</div><div class="muted">{video.channelTitle}</div></div>}
+          {next.video && (
+            <button class="next-strip" onClick={() => openVideo(next.video)} aria-label={`เล่นถัดไป: ${next.video.title}`}>
+              {next.video.thumb && <img src={next.video.thumb} alt="" referrerpolicy="no-referrer" />}
+              <span class="next-text"><span class="next-label">ถัดไป{next.from === 'queue' ? ' · จากคิว' : ''}</span><span class="next-title">{next.video.title}</span></span>
+            </button>
           )}
         </div>
-      </div>
-      {mode === 'video'
-        ? (useCanvas
-          ? <CanvasVideoView key={`c-${id}`} id={id} duration={video.duration} start={start} posRef={posRef} bufferSec={me.bufferSec || 60} onEnded={ended} onFallback={() => { setStart(posRef.current); setUseFallback(true); }} />
-          : <IFrameVideoView key={`v-${id}`} id={id} start={start} posRef={posRef} onEnded={ended} />)
-        : !known && !video?.live ? <div class="audio-view"><div class="spinner" /></div>
-        : video?.live
-          ? <LiveAudioView key={`l-${id}`} video={video} posRef={posRef} />
-          : <AudioView key={`a-${id}`} video={video} start={start} posRef={posRef} onEnded={ended} onNext={next} />}
-      {mode === 'video' && <div class="video-info"><div class="audio-title">{video.title}</div><div class="muted">{video.channelTitle}</div></div>}
+      )}
+      {!full && (
+        <div class="minibar">
+          <button class="mini-open" onClick={() => go(`/watch/${id}`)} aria-label="เปิดหน้าเล่น">
+            {video.thumb && <img class="mini-thumb" src={video.thumb} alt="" referrerpolicy="no-referrer" />}
+            <span class="mini-text">
+              <span class="mini-title">{video.title || '…'}</span>
+              <span class="muted small">{video.channelTitle}</span>
+            </span>
+          </button>
+          {ctl && <button class="btn round primary" aria-label={ctl.playing ? 'หยุดชั่วคราว' : 'เล่น'} onClick={ctl.toggle}>{ctl.playing ? '❚❚' : '▶'}</button>}
+          <button class="btn round" aria-label="คลิปถัดไป" onClick={goNext}>⏭</button>
+          <button class="btn round" aria-label="ปิดเครื่องเล่น" onClick={onClose}>✕</button>
+        </div>
+      )}
     </div>
   );
 }

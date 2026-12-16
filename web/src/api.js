@@ -24,7 +24,9 @@ export const getQueue = () => queue;
 
 // The shared queue (คิว): videos to play next, kept on the server so the phone and the car see
 // the same one. Every change tells the page with a 'tp:upnext' event carrying the new list.
-const told = (d) => { window.dispatchEvent(new CustomEvent('tp:upnext', { detail: d.videos })); return d.videos; };
+let shared = []; // the last queue the server sent: every card shows the truth from this
+const told = (d) => { shared = d.videos; window.dispatchEvent(new CustomEvent('tp:upnext', { detail: d.videos })); return d.videos; };
+export const getShared = () => shared;
 export const upNext = {
   list: () => api('queue').then(told),
   add: (url) => api('queue', { method: 'POST', body: { url } }).then(told),

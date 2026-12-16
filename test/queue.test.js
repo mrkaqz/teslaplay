@@ -18,6 +18,25 @@ describe('parseVideoId', () => {
     ]) expect(parseVideoId(link), link).toBe(ID);
   });
 
+  it('finds a link inside longer text, as the YouTube Share button sends it', () => {
+    for (const text of [
+      `Cool song https://youtu.be/${ID}?si=abc`,
+      `https://youtu.be/${ID}\nCool song`,
+      `Watch "Cool song" (https://www.youtube.com/watch?v=${ID}).`,
+      `${'x'.repeat(40)} m.youtube.com/watch?v=${ID} tail`,
+    ]) expect(parseVideoId(text), text).toBe(ID);
+    // The first link that is a video wins, however many other links come before it.
+    expect(parseVideoId(`https://example.com/a https://www.youtube.com/@chan https://youtu.be/${ID}`)).toBe(ID);
+  });
+
+  it('still refuses text whose links are not YouTube videos', () => {
+    for (const bad of [
+      `Look https://evil.com/watch?v=${ID}`, `see notyoutube.com/watch?v=${ID}`,
+      `a https://youtube.com.evil.com/watch?v=${ID} b`, 'hello https://www.youtube.com/@channel there',
+      'two words only',
+    ]) expect(parseVideoId(bad), bad).toBeNull();
+  });
+
   it('refuses anything else', () => {
     for (const bad of ['', 'hello', `https://evil.com/watch?v=${ID}`, `https://youtube.com.evil.com/watch?v=${ID}`,
       'https://www.youtube.com/@channel', 'https://www.youtube.com/watch?v=short', 'https://youtu.be/', undefined]) {

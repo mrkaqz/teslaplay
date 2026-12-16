@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { api, setQueue, upNext } from './api.js';
 import { go } from './router.js';
 import { clientLog } from './log.js';
-import { ErrorBox, Loading, PagedVideos, PinPad, VideoGrid, mmss, useApi } from './components.jsx';
+import { ErrorBox, Loading, PagedVideos, PinPad, VideoGrid, ask, mmss, useApi } from './components.jsx';
+import { getOverride, setOverride, useDevice } from './device.js';
 import { duration } from './format.js';
 
 // How long until the lock ends, in words: 4:59, or 6 วัน 23 ชม. for a ban.
@@ -285,8 +286,8 @@ function DriverList({ me, onChange }) {
     e.preventDefault();
     run(() => api(`profiles/${editing.id}`, { method: 'PATCH', body: { name: editing.name } }));
   };
-  const remove = (p) => {
-    if (!confirm(`ลบ “${p.name}” ออกจากแอป? (การเชื่อมต่อ Google ของคนนี้จะถูกเพิกถอน)`)) return;
+  const remove = async (p) => {
+    if (!await ask(`ลบ “${p.name}” ออกจากแอป? (การเชื่อมต่อ Google ของคนนี้จะถูกเพิกถอน)`, 'ลบ')) return;
     run(() => api(`profiles/${p.id}`, { method: 'DELETE' }));
   };
   return (
@@ -349,6 +350,24 @@ function AutoplaySettings({ me, onChange }) {
       {me.audioEnabled && box('autoplayAudio', 'เสียงอย่างเดียว: เล่นรายการถัดไปต่อ')}
       <p class="muted small">ไม่ติ๊ก = กลับหน้าแรกเมื่อเล่นจบ</p>
       <ErrorBox error={err} />
+    </>
+  );
+}
+
+// Which screen this device is: the phone fills the queue (a tap adds, ▶ plays), the car plays.
+// Chosen by the browser by default; kept on this device only.
+function DeviceSetting() {
+  const device = useDevice();
+  const chosen = getOverride();
+  return (
+    <>
+      <h2>หน้าจอนี้</h2>
+      <div class="choice">
+        {[['auto', `อัตโนมัติ (${device === 'phone' ? 'มือถือ' : 'รถ/แท็บเล็ต'})`], ['phone', '📱 มือถือ'], ['car', '🚗 รถ/แท็บเล็ต']].map(([value, label]) => (
+          <button type="button" key={value} class={`btn ${chosen === value ? 'primary' : ''}`} onClick={() => setOverride(value)}>{label}</button>
+        ))}
+      </div>
+      <p class="muted small">มือถือ: แตะวิดีโอ = เพิ่มในคิว (มีปุ่ม ▶ ไว้เล่นบนมือถือ) และเมนูอยู่ด้านล่าง · รถ: แตะ = เล่นเลย</p>
     </>
   );
 }
@@ -443,6 +462,7 @@ export function Queue() {
   const [msg, setMsg] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
+  const input = useRef(null);
 
   useEffect(() => {
     const on = (e) => setVideos(e.detail);
@@ -467,7 +487,20 @@ export function Queue() {
     }
     setBusy(false);
   };
+  // Reads the link the driver copied. Browsers may refuse (iPhone asks first, plain http never
+  // allows it): then the box is ready for a paste by hand.
+  const paste = async () => {
+    try {
+      const text = await navigator.clipboard.readText();
+      if (text?.trim()) { add(text); return; }
+      setMsg('ยังไม่ได้คัดลอกลิงก์ ไปคัดลอกลิงก์วิดีโอใน YouTube ก่อน');
+    } catch {
+      input.current?.focus();
+      setMsg('เบราว์เซอร์ไม่ให้อ่านคลิปบอร์ด กดค้างที่ช่องด้านบนแล้วเลือก “วาง”');
+    }
+  };
   const act = (p) => p.catch((e) => { setMsg(e.message); upNext.list().catch(() => {}); });
+  const clear = async () => { if (await ask('ล้างคิวทั้งหมด?', 'ล้างคิว')) act(upNext.clear()); };
   const move = (i, by) => {
     const ids = videos.map((v) => v.id);
     [ids[i], ids[i + by]] = [ids[i + by], ids[i]];
@@ -480,12 +513,13 @@ export function Queue() {
       <h2>คิว</h2>
       <div class="searchbar queue-paste">
         <input
-          type="url" inputmode="url" placeholder="วางลิงก์ YouTube" value={link}
+          ref={input} type="url" inputmode="url" placeholder="วางลิงก์ YouTube" value={link}
           onInput={(e) => setLink(e.target.value)}
           onKeyDown={(e) => e.key === 'Enter' && add()}
           onPaste={(e) => { const t = e.clipboardData?.getData('text'); if (t) { e.preventDefault(); add(t); } }}
         />
         <button class="btn primary" onClick={() => add()} disabled={busy || !link.trim()}>เพิ่ม</button>
+        <button class="btn" onClick={paste} disabled={busy}>วางลิงก์</button>
       </div>
       {msg && <p class="muted">{msg}</p>}
       <ErrorBox error={error} />
@@ -495,7 +529,7 @@ export function Queue() {
         <>
           <div class="queue-actions">
             <button class="btn primary" onClick={() => play(0)}>▶ เล่นคิว</button>
-            <button class="btn" onClick={() => confirm('ล้างคิวทั้งหมด?') && act(upNext.clear())}>ล้างคิว</button>
+            <button class="btn" onClick={clear}>ล้างคิว</button>
           </div>
           <ol class="queue-list">
             {videos.map((v, i) => (
@@ -601,6 +635,7 @@ export function Settings({ me, onChange }) {
       <h1>ตั้งค่า</h1>
       <DriverList me={me} onChange={onChange} />
       <AutoplaySettings me={me} onChange={onChange} />
+      <DeviceSetting />
       <p>โควตา YouTube API วันนี้: {me.quota.used.toLocaleString()} / {me.quota.limit.toLocaleString()} ({pct}%)</p>
       <div class="meter"><div style={{ width: `${Math.min(100, pct)}%` }} /></div>
       <SettingsForm onChange={onChange} />

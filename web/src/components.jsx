@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { api, setQueue, upNext } from './api.js';
+import { api, getShared, setQueue, upNext } from './api.js';
+import { useDevice } from './device.js';
 import { go } from './router.js';
 import { ago, duration } from './format.js';
 
@@ -58,6 +59,33 @@ export function SeekBar({ time, duration = 0, loaded = 0, onSeek, onScrub }) {
       />
       <span class="small muted time-label">{mmss(shown)}{duration > 0 ? ` / ${mmss(duration)}` : ''}</span>
     </>
+  );
+}
+
+// Lets the mini player at the bottom of every page play and pause what the full player is
+// playing: the view reports whether it plays, and a function to toggle it.
+export function useControl(onControl, playing, toggle) {
+  const ref = useRef(toggle);
+  ref.current = toggle;
+  useEffect(() => { onControl?.({ playing, toggle: () => ref.current() }); }, [playing]);
+  useEffect(() => () => onControl?.(null), []);
+}
+
+// The one row of controls every player has: previous, back 15 s, play/pause, forward 30 s, next.
+// "children" go beside it (the seek bar), or on their own row on a phone. "simple" keeps only
+// previous and next, for the YouTube player that has its own play button and seek bar.
+export function Transport({ playing, onToggle, onSkip, onPrev, onNext, hasPrev = true, hasNext = true, simple = false, children }) {
+  return (
+    <div class="transport">
+      <div class="tp-buttons">
+        <button class="btn round" aria-label="คลิปก่อนหน้า" disabled={!hasPrev} onClick={onPrev}>⏮</button>
+        {!simple && <button class="btn round" aria-label="ย้อนหลัง 15 วินาที" onClick={() => onSkip(-15)}>−15</button>}
+        {!simple && <button class="btn round primary play" aria-label={playing ? 'หยุดชั่วคราว' : 'เล่น'} onClick={onToggle}>{playing ? '❚❚' : '▶'}</button>}
+        {!simple && <button class="btn round" aria-label="ข้ามไป 30 วินาที" onClick={() => onSkip(30)}>+30</button>}
+        <button class="btn round" aria-label="คลิปถัดไป" disabled={!hasNext} onClick={onNext}>⏭</button>
+      </div>
+      {children && <div class="tp-seek">{children}</div>}
+    </div>
   );
 }
 
@@ -139,44 +167,146 @@ export function ErrorBox({ error }) {
   );
 }
 
-// Adds a video to the shared queue; shows it is there once added.
+// ---- the shared queue, as every card shows it ----
+
+// The videos in the queue now, kept up to date from the one store in api.js.
+export function useQueued() {
+  const [list, setList] = useState(getShared);
+  useEffect(() => {
+    const on = (e) => setList(e.detail);
+    addEventListener('tp:upnext', on);
+    setList(getShared());
+    return () => removeEventListener('tp:upnext', on);
+  }, []);
+  return list;
+}
+
+// A short message at the bottom, with an undo when there is something to undo.
+export const toast = (text, undo) => dispatchEvent(new CustomEvent('tp:toast', { detail: { text, undo } }));
+
+export function Toast() {
+  const [t, setT] = useState(null);
+  useEffect(() => {
+    let timer;
+    const on = (e) => { clearTimeout(timer); setT(e.detail); timer = setTimeout(() => setT(null), 5000); };
+    addEventListener('tp:toast', on);
+    return () => { removeEventListener('tp:toast', on); clearTimeout(timer); };
+  }, []);
+  if (!t) return null;
+  const undo = () => { setT(null); Promise.resolve(t.undo()).catch(() => toast('เลิกทำไม่ได้')); };
+  return (
+    <div class="toast" role="status">
+      <span>{t.text}</span>
+      {t.undo && <button class="btn" onClick={undo}>เลิกทำ</button>}
+    </div>
+  );
+}
+
+// Adds a video to the queue and says so, with an undo; one that is already there is only said.
+export async function queueWithUndo(video) {
+  if (getShared().some((v) => v.id === video.id)) { toast('วิดีโอนี้อยู่ในคิวแล้ว'); return; }
+  try {
+    await upNext.add(video.id);
+    toast('เพิ่มในคิวแล้ว', () => upNext.remove(video.id));
+  } catch (e) { toast(e.status === 400 && /full/.test(e.message) ? 'คิวเต็มแล้ว' : `เพิ่มในคิวไม่ได้: ${e.message}`); }
+}
+
+// A question answered inside the page, instead of the browser's confirm() box that the car
+// browser may not show. Resolves true for the yes button.
+export const ask = (text, yes = 'ตกลง') => new Promise((resolve) => {
+  dispatchEvent(new CustomEvent('tp:ask', { detail: { text, yes, resolve } }));
+});
+
+export function AskHost() {
+  const [q, setQ] = useState(null);
+  useEffect(() => {
+    const on = (e) => setQ(e.detail);
+    addEventListener('tp:ask', on);
+    return () => removeEventListener('tp:ask', on);
+  }, []);
+  if (!q) return null;
+  const answer = (v) => { setQ(null); q.resolve(v); };
+  return (
+    <div class="ask-back" onClick={() => answer(false)}>
+      <div class="ask" role="alertdialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
+        <p>{q.text}</p>
+        <div class="ask-buttons">
+          <button class="btn" autofocus onClick={() => answer(false)}>ยกเลิก</button>
+          <button class="btn primary" onClick={() => answer(true)}>{q.yes}</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// "+ คิว" on a card: adds the video to the shared queue, and takes it out again once it is there.
 function QueueButton({ id }) {
-  const [state, setState] = useState(''); // '', 'busy', 'done', 'error'
-  const add = async (e) => {
+  const queued = useQueued().some((v) => v.id === id);
+  const [state, setState] = useState(''); // '', 'busy', 'error'
+  const flip = async (e) => {
     e.stopPropagation();
-    if (state === 'busy' || state === 'done') return;
+    if (state === 'busy') return;
     setState('busy');
-    try { await upNext.add(id); setState('done'); } catch { setState('error'); }
+    try { await (queued ? upNext.remove(id) : upNext.add(id)); setState(''); } catch { setState('error'); }
   };
   return (
-    <button class={`queue-add ${state}`} onClick={add} title="เพิ่มในคิว">
-      {state === 'done' ? '✓ ในคิว' : state === 'busy' ? '…' : state === 'error' ? '⚠ ลองใหม่' : '+ คิว'}
+    <button class={`queue-add ${queued ? 'done' : ''} ${state}`} onClick={flip} title={queued ? 'เอาออกจากคิว' : 'เพิ่มในคิว'}>
+      {state === 'busy' ? '…' : state === 'error' ? '⚠ ลองใหม่' : queued ? '✓ ในคิว' : '+ คิว'}
     </button>
   );
 }
 
+const Thumb = ({ v }) => (
+  <div class="thumb">
+    <img src={v.thumb} alt="" loading="lazy" referrerpolicy="no-referrer" />
+    {v.live ? <span class="badge live">LIVE</span> : v.duration ? <span class="badge">{duration(v.duration)}</span> : null}
+  </div>
+);
+
 export function VideoGrid({ videos, emptyText = 'ไม่มีวิดีโอ', shorts = false }) {
+  const phone = useDevice() === 'phone';
+  const queued = useQueued();
   if (!videos?.length) return <div class="center muted">{emptyText}</div>;
   // The whole list, so the player can go back as well as on.
   const open = (i) => { setQueue(videos); go(`/watch/${videos[i].id}`); };
+
+  // On a phone a tap fills the queue and a separate button plays, since the phone is for finding.
+  if (phone) {
+    return (
+      <div class="rows">
+        {videos.map((v, i) => {
+          const inQueue = queued.some((q) => q.id === v.id);
+          return (
+            <div class="row-card" key={v.id}>
+              <button class="row-main" onClick={() => queueWithUndo(v)} aria-label={`เพิ่มในคิว: ${v.title}`}>
+                <Thumb v={v} />
+                <span class="row-text">
+                  <span class="title">{v.title}</span>
+                  <span class="meta">{inQueue && <b class="in-queue">✓ ในคิว · </b>}{v.channelTitle}{v.published && !v.live ? ` · ${ago(v.published)}` : ''}</span>
+                </span>
+              </button>
+              <button class="row-play" onClick={() => open(i)} aria-label={`เล่นบนเครื่องนี้: ${v.title}`}>▶</button>
+            </div>
+          );
+        })}
+      </div>
+    );
+  }
   return (
     <div class={shorts ? 'grid shorts' : 'grid'}>
       {videos.map((v, i) => (
         <div class="card-wrap" key={v.id}>
-        <button class="card" onClick={() => open(i)}>
-          <div class="thumb">
-            <img src={v.thumb} alt="" loading="lazy" referrerpolicy="no-referrer" />
-            {v.live ? <span class="badge live">LIVE</span> : v.duration ? <span class="badge">{duration(v.duration)}</span> : null}
-          </div>
-          <div class="title">{v.title}</div>
-          <div class="meta">
-            {v.channelId
-              ? <a href={`#/channel/${v.channelId}`} onClick={(e) => e.stopPropagation()}>{v.channelTitle}</a>
-              : v.channelTitle}
-            {v.published && !v.live ? ` · ${ago(v.published)}` : ''}
-          </div>
-        </button>
-        <QueueButton id={v.id} />
+          <button class="card" onClick={() => open(i)}>
+            <Thumb v={v} />
+            <div class="title">{v.title}</div>
+            <div class="meta">
+              {v.channelId
+                ? <a href={`#/channel/${v.channelId}`} onClick={(e) => e.stopPropagation()}>{v.channelTitle}</a>
+                : v.channelTitle}
+              {v.published && !v.live ? ` · ${ago(v.published)}` : ''}
+            </div>
+          </button>
+          <QueueButton id={v.id} />
         </div>
       ))}
     </div>

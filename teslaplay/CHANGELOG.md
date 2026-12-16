@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.6.0
+
+The car plays and the phone fills the queue; each gets the screen it needs. This release changes how it behaves; the new look comes in 1.7.0.
+
+- **A mini player keeps playing while you browse.** Leave the player for any other page and the sound carries on in a bar at the bottom (title, ▶/❚❚, ⏭, ✕). Tap the title to return to the full player. ⏭ in the bar doesn't open the full player; when nothing is next the bar closes. Changing driver or logging out stops playback.
+- **One row of controls in every mode**: ⏮ −15 ▶ +30 ⏭, at least 64 px (▶ 88 px). The seek bar sits beside the buttons on the car screen and on its own row on a phone, with a bigger handle. The 🏠 button is gone; ← back and the mini player cover it, and the top bar has a **คิว** button with the count.
+- **A "ถัดไป" (next) strip** always shows the thumbnail and title of what plays next, and a tap plays it. It refreshes every 5 seconds, so a clip sent from a phone appears.
+- **In fullscreen** the controls hide after 4 seconds of play; the first tap only brings them back.
+- **Phone screen**: a phone is told by its browser (or a touch screen with a short side under 600 px); **Settings → หน้าจอนี้** overrides it on that device. On a phone, tapping a video adds it to the queue ("เพิ่มในคิวแล้ว · เลิกทำ"), a separate ▶ button plays it, and a phone playing a clip never removes it from the car's queue. Lists are compact rows, and a bottom menu holds หน้าแรก, ค้นหา, คิว (with count) and เพิ่มเติม (channels, playlists, settings, driver).
+- **Sending links**: a **วางลิงก์** button reads the clipboard. On Android, install TeslaPlay from Chrome (https only) and use YouTube's **Share → TeslaPlay**; the link is held through the login and the choice of driver. A link with text before it ("Title https://youtu.be/…") is now accepted.
+- "✓ ในคิว" on a card is true on every page and goes away when the clip leaves the queue; tapping it removes the clip. Clearing the queue and removing a driver ask inside the page instead of the browser's confirm box.
+
 ## 1.5.1
 
 - Log times are in Bangkok time (+07) instead of UTC, in the add-on log and in Settings → Debug log.

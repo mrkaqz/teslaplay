@@ -5,9 +5,24 @@ import { ID_RE } from './youtube.js';
 export const MAX_QUEUE = 100;
 const HOSTS = /^(?:www\.|m\.|music\.)?(?:youtube\.com|youtube-nocookie\.com)$/;
 
+// A YouTube address inside longer text, as the Share button of the YouTube app sends it
+// ("Title https://youtu.be/…"). It must start a word, so "notyoutube.com" is not found; every
+// candidate still goes through the same host check as a bare link.
+const LINK_IN_TEXT = /(?<![\w.-])(?:https?:\/\/)?(?:[\w-]+\.)*(?:youtube\.com|youtube-nocookie\.com|youtu\.be)\/[^\s<>"']+/gi;
+
 // The video id in a YouTube link, or a bare id; null for anything else.
 export function parseVideoId(text) {
   const s = String(text || '').trim();
+  const direct = parseOne(s);
+  if (direct || !/\s/.test(s)) return direct;
+  for (const [found] of s.matchAll(LINK_IN_TEXT)) {
+    const id = parseOne(found.replace(/[).,;!?]+$/, ''));
+    if (id) return id;
+  }
+  return null;
+}
+
+function parseOne(s) {
   if (ID_RE.test(s)) return s;
   let url;
   try { url = new URL(/^[a-z]+:\/\//i.test(s) ? s : `https://${s}`); } catch { return null; }

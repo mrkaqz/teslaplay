@@ -3,12 +3,15 @@ import { createCanvasPlayer } from './canvasEngine.js';
 import { note } from './log.js';
 import { api } from './api.js';
 import { downloadLabel, waitForDownload } from './download.js';
-import { SeekBar } from './components.jsx';
+import { SeekBar, Transport, useControl } from './components.jsx';
 
 const SYNC_KEY = 'tp:syncMs';
 const storedSync = () => Number(localStorage.getItem(SYNC_KEY)) || 0;
 
-export function CanvasVideoView({ id, duration = 0, start, posRef, bufferSec = 60, onEnded, onFallback }) {
+// In fullscreen the controls go away after this long while playing; a tap brings them back.
+const HIDE_MS = 4000;
+
+export function CanvasVideoView({ id, duration = 0, start, posRef, bufferSec = 60, onEnded, onFallback, onControl, onPrev, onNext, hasPrev, hasNext }) {
   const stageRef = useRef(null);
   const canvasRef = useRef(null);
   const engineRef = useRef(null);
@@ -21,6 +24,8 @@ export function CanvasVideoView({ id, duration = 0, start, posRef, bufferSec = 6
   const [errMsg, setErrMsg] = useState(null);
   const [isFs, setIsFs] = useState(false);
   const [syncOpen, setSyncOpen] = useState(false);
+  const [controlsShown, setControlsShown] = useState(true);
+  const [activity, setActivity] = useState(0); // counts taps, to start the hiding clock again
   const [syncMs, setSyncMs] = useState(storedSync);
   const syncRef = useRef(syncMs);
   const durationRef = useRef(duration);
@@ -90,6 +95,20 @@ export function CanvasVideoView({ id, duration = 0, start, posRef, bufferSec = 6
     if (status === 'playing') eng.pause();
     else eng.play();
   };
+  useControl(onControl, status === 'playing', togglePlay);
+
+  useEffect(() => {
+    setControlsShown(true);
+    if (!isFs || status !== 'playing') return undefined;
+    const t = setTimeout(() => setControlsShown(false), HIDE_MS);
+    return () => clearTimeout(t);
+  }, [isFs, status, activity]);
+  // The first tap on the picture only brings the controls back; the next one pauses.
+  const tapPicture = () => {
+    setActivity((n) => n + 1);
+    if (isFs && !controlsShown) return;
+    togglePlay();
+  };
 
   const seekTo = (sec) => {
     const target = Math.max(0, duration > 0 ? Math.min(duration, sec) : sec);
@@ -107,7 +126,8 @@ export function CanvasVideoView({ id, duration = 0, start, posRef, bufferSec = 6
 
   return (
     <div class="video video-stage" ref={stageRef}>
-      <canvas ref={canvasRef} onClick={togglePlay} />
+      <div class="picture">
+      <canvas ref={canvasRef} onClick={tapPicture} />
 
       {status === 'downloading' && (
         <div class="canvas-overlay">
@@ -138,6 +158,7 @@ export function CanvasVideoView({ id, duration = 0, start, posRef, bufferSec = 6
           {onFallback && <button class="btn primary" onClick={onFallback}>ใช้ตัวเล่น YouTube แทน</button>}
         </div>
       )}
+      </div>
 
       {syncOpen && (
         <div class="canvas-controls sync-row">
@@ -149,13 +170,20 @@ export function CanvasVideoView({ id, duration = 0, start, posRef, bufferSec = 6
         </div>
       )}
 
-      <div class="canvas-controls">
-        <button class="btn" onClick={togglePlay}>{status === 'playing' ? '❚❚' : '▶'}</button>
-        <button class="btn" onClick={() => seekTo(shownTime - 15)}>−15</button>
-        <button class="btn" onClick={() => seekTo(shownTime + 30)}>+30</button>
-        <SeekBar time={time} duration={duration} loaded={loaded} onSeek={seekTo} onScrub={setScrub} />
-        <button class="btn" onClick={() => setSyncOpen(!syncOpen)}>ซิงค์</button>
-        <button class="btn" onClick={toggleFs}>{isFs ? '✕' : '⛶'}</button>
+      <div class={`canvas-controls${isFs && !controlsShown ? ' hidden' : ''}`} onPointerDown={() => setActivity((n) => n + 1)}>
+        <Transport
+          playing={status === 'playing'}
+          onToggle={togglePlay}
+          onSkip={(d) => seekTo(shownTime + d)}
+          onPrev={onPrev}
+          onNext={onNext}
+          hasPrev={hasPrev}
+          hasNext={hasNext}
+        >
+          <SeekBar time={time} duration={duration} loaded={loaded} onSeek={seekTo} onScrub={setScrub} />
+          <button class="btn small-btn" onClick={() => setSyncOpen(!syncOpen)}>ซิงค์</button>
+          <button class="btn small-btn" aria-label={isFs ? 'ออกจากเต็มจอ' : 'เต็มจอ'} onClick={toggleFs}>{isFs ? '✕' : '⛶'}</button>
+        </Transport>
       </div>
     </div>
   );
