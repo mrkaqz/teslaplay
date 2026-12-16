@@ -7,6 +7,7 @@ import { note, reportPlayback } from './log.js';
 import { downloadLabel, fetchWhole, waitForDownload } from './download.js';
 import { SeekBar, Transport, mmss, useControl, useQueued } from './components.jsx';
 import { useDevice } from './device.js';
+import { Icon } from './icons.jsx';
 import { afterEnd, chooseNext, leavesQueue } from './playback.js';
 
 let ytReady;
@@ -251,7 +252,7 @@ function AudioView({ video, start, posRef, onEnded, onNext, onPrev, hasNext, has
               : `กำลังโหลดลงเครื่อง ${copy.pct}% (ระหว่างนี้ฟังได้เลย)`}
         </p>
       )}
-      {needTap && <p class="muted">แตะ ▶ เพื่อเริ่มเล่น</p>}
+      {needTap && <p class="muted">แตะปุ่มเล่นเพื่อเริ่ม</p>}
       {err && <p class="error">{err}</p>}
     </div>
   );
@@ -411,10 +412,10 @@ function LiveAudioView({ video, posRef, onControl }) {
       <div class="muted">{video.channelTitle}</div>
       <div class="audio-time"><span class="live-tag">● สด</span> ฟังมาแล้ว {mmss(listened)}</div>
       <div class="audio-controls">
-        <button class="btn round primary huge" onClick={toggle}>{playing ? '❚❚' : '▶'}</button>
+        <button class="btn round primary huge" aria-label={playing ? 'หยุดชั่วคราว' : 'เล่น'} onClick={toggle}><Icon name={playing ? 'pause' : 'play'} /></button>
       </div>
       {status && !err && <><div class="spinner" /><p class="muted">{status}</p></>}
-      {needTap && !err && <p class="muted">แตะ ▶ เพื่อเริ่มเล่น</p>}
+      {needTap && !err && <p class="muted">แตะปุ่มเล่นเพื่อเริ่ม</p>}
       {err && <p class="error">{err}</p>}
     </div>
   );
@@ -535,11 +536,11 @@ export function Player({ id, me, full = true, onSelect, onClose }) {
     <div class={cls}>
       {full && (
         <div class="modebar">
-          <button class="btn" onClick={back} title="กลับไปหน้าที่เปิดมา">← กลับ</button>
+          <button class="btn" onClick={back} title="กลับไปหน้าที่เปิดมา"><Icon name="back" /> กลับ</button>
           <div class="seg">
-            <button class={`btn ${mode === 'video' ? 'primary' : ''}`} onClick={() => switchMode('video')}>📺 วิดีโอ</button>
+            <button class={`btn ${mode === 'video' ? 'primary' : ''}`} onClick={() => switchMode('video')}><Icon name="video" /> วิดีโอ</button>
             {me.audioEnabled && (
-              <button class={`btn ${mode === 'audio' ? 'primary' : ''}`} onClick={() => switchMode('audio')}>🎧 เสียง<span class="long">อย่างเดียว</span></button>
+              <button class={`btn ${mode === 'audio' ? 'primary' : ''}`} onClick={() => switchMode('audio')}><Icon name="headphones" /> เสียง<span class="long">อย่างเดียว</span></button>
             )}
           </div>
           <a class="btn queue-link" href="#/queue">คิว{shared.length > 0 && <span class="count">{shared.length}</span>}</a>
@@ -576,9 +577,9 @@ export function Player({ id, me, full = true, onSelect, onClose }) {
               <span class="muted small">{video.channelTitle}</span>
             </span>
           </button>
-          {ctl && <button class="btn round primary" aria-label={ctl.playing ? 'หยุดชั่วคราว' : 'เล่น'} onClick={ctl.toggle}>{ctl.playing ? '❚❚' : '▶'}</button>}
-          <button class="btn round" aria-label="คลิปถัดไป" onClick={goNext}>⏭</button>
-          <button class="btn round" aria-label="ปิดเครื่องเล่น" onClick={onClose}>✕</button>
+          {ctl && <button class="btn round primary" aria-label={ctl.playing ? 'หยุดชั่วคราว' : 'เล่น'} onClick={ctl.toggle}><Icon name={ctl.playing ? 'pause' : 'play'} /></button>}
+          <button class="btn round" aria-label="คลิปถัดไป" onClick={goNext}><Icon name="next" /></button>
+          <button class="btn round" aria-label="ปิดเครื่องเล่น" onClick={onClose}><Icon name="close" /></button>
         </div>
       )}
     </div>

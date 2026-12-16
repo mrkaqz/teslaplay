@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { api, getShared, setQueue, upNext } from './api.js';
 import { useDevice } from './device.js';
+import { Icon } from './icons.jsx';
 import { go } from './router.js';
 import { ago, duration } from './format.js';
 
@@ -44,7 +45,7 @@ export function SeekBar({ time, duration = 0, loaded = 0, onSeek, onScrub }) {
     <>
       <input
         class="scrubber"
-        style={{ '--track': `linear-gradient(to right, var(--accent) ${played}%, var(--loaded) ${played}%, var(--loaded) ${ahead}%, var(--panel2) ${ahead}%)` }}
+        style={{ '--track': `linear-gradient(to right, var(--progress) ${played}%, var(--loaded) ${played}%, var(--loaded) ${ahead}%, var(--track-rest) ${ahead}%)` }}
         type="range"
         min={0}
         max={max}
@@ -78,11 +79,11 @@ export function Transport({ playing, onToggle, onSkip, onPrev, onNext, hasPrev =
   return (
     <div class="transport">
       <div class="tp-buttons">
-        <button class="btn round" aria-label="คลิปก่อนหน้า" disabled={!hasPrev} onClick={onPrev}>⏮</button>
+        <button class="btn round" aria-label="คลิปก่อนหน้า" disabled={!hasPrev} onClick={onPrev}><Icon name="prev" /></button>
         {!simple && <button class="btn round" aria-label="ย้อนหลัง 15 วินาที" onClick={() => onSkip(-15)}>−15</button>}
-        {!simple && <button class="btn round primary play" aria-label={playing ? 'หยุดชั่วคราว' : 'เล่น'} onClick={onToggle}>{playing ? '❚❚' : '▶'}</button>}
+        {!simple && <button class="btn round primary play" aria-label={playing ? 'หยุดชั่วคราว' : 'เล่น'} onClick={onToggle}><Icon name={playing ? 'pause' : 'play'} /></button>}
         {!simple && <button class="btn round" aria-label="ข้ามไป 30 วินาที" onClick={() => onSkip(30)}>+30</button>}
-        <button class="btn round" aria-label="คลิปถัดไป" disabled={!hasNext} onClick={onNext}>⏭</button>
+        <button class="btn round" aria-label="คลิปถัดไป" disabled={!hasNext} onClick={onNext}><Icon name="next" /></button>
       </div>
       {children && <div class="tp-seek">{children}</div>}
     </div>
@@ -251,7 +252,7 @@ function QueueButton({ id }) {
   };
   return (
     <button class={`queue-add ${queued ? 'done' : ''} ${state}`} onClick={flip} title={queued ? 'เอาออกจากคิว' : 'เพิ่มในคิว'}>
-      {state === 'busy' ? '…' : state === 'error' ? '⚠ ลองใหม่' : queued ? '✓ ในคิว' : '+ คิว'}
+      {state === 'busy' ? '…' : state === 'error' ? 'ลองใหม่' : queued ? <><Icon name="check" /> ในคิว</> : '+ คิว'}
     </button>
   );
 }
@@ -282,10 +283,10 @@ export function VideoGrid({ videos, emptyText = 'ไม่มีวิดีโ�
                 <Thumb v={v} />
                 <span class="row-text">
                   <span class="title">{v.title}</span>
-                  <span class="meta">{inQueue && <b class="in-queue">✓ ในคิว · </b>}{v.channelTitle}{v.published && !v.live ? ` · ${ago(v.published)}` : ''}</span>
+                  <span class="meta">{inQueue && <b class="in-queue"><Icon name="check" /> ในคิว · </b>}{v.channelTitle}{v.published && !v.live ? ` · ${ago(v.published)}` : ''}</span>
                 </span>
               </button>
-              <button class="row-play" onClick={() => open(i)} aria-label={`เล่นบนเครื่องนี้: ${v.title}`}>▶</button>
+              <button class="row-play" onClick={() => open(i)} aria-label={`เล่นบนเครื่องนี้: ${v.title}`}><Icon name="play" /></button>
             </div>
           );
         })}

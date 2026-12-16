@@ -4,6 +4,7 @@ import { go } from './router.js';
 import { clientLog } from './log.js';
 import { ErrorBox, Loading, PagedVideos, PinPad, VideoGrid, ask, mmss, useApi } from './components.jsx';
 import { getOverride, setOverride, useDevice } from './device.js';
+import { Icon } from './icons.jsx';
 import { duration } from './format.js';
 
 // How long until the lock ends, in words: 4:59, or 6 วัน 23 ชม. for a ban.
@@ -338,11 +339,11 @@ function AutoplaySettings({ me, onChange }) {
         <>
           <h2>เปิดคลิปเป็น ({profile.name})</h2>
           <div class="choice">
-            {[['video', '📺 วิดีโอ'], ['audio', '🎧 เสียงอย่างเดียว']].map(([value, label]) => (
-              <button type="button" key={value} class={`btn ${mode === value ? 'primary' : ''}`} onClick={() => set('startMode', value)}>{label}</button>
+            {[['video', 'video', 'วิดีโอ'], ['audio', 'headphones', 'เสียงอย่างเดียว']].map(([value, icon, label]) => (
+              <button type="button" key={value} class={`btn ${mode === value ? 'primary' : ''}`} onClick={() => set('startMode', value)}><Icon name={icon} /> {label}</button>
             ))}
           </div>
-          <p class="muted small">สลับระหว่างดูได้เสมอด้วยปุ่ม 📺/🎧 ในหน้าเล่น และจะเล่นต่อจากจุดเดิม ไลฟ์สดเปิดเป็นวิดีโอเสมอ</p>
+          <p class="muted small">สลับระหว่างดูได้เสมอด้วยปุ่มวิดีโอ/เสียงในหน้าเล่น และจะเล่นต่อจากจุดเดิม ไลฟ์สดเล่นที่ปัจจุบันเสมอ (เลื่อนย้อนไม่ได้) ทั้งแบบวิดีโอและเสียงอย่างเดียว</p>
         </>
       )}
       <h2>เมื่อเล่นจบ ({profile.name})</h2>
@@ -363,11 +364,11 @@ function DeviceSetting() {
     <>
       <h2>หน้าจอนี้</h2>
       <div class="choice">
-        {[['auto', `อัตโนมัติ (${device === 'phone' ? 'มือถือ' : 'รถ/แท็บเล็ต'})`], ['phone', '📱 มือถือ'], ['car', '🚗 รถ/แท็บเล็ต']].map(([value, label]) => (
+        {[['auto', 'อัตโนมัติ'], ['phone', 'มือถือ'], ['car', 'รถ/แท็บเล็ต']].map(([value, label]) => (
           <button type="button" key={value} class={`btn ${chosen === value ? 'primary' : ''}`} onClick={() => setOverride(value)}>{label}</button>
         ))}
       </div>
-      <p class="muted small">มือถือ: แตะวิดีโอ = เพิ่มในคิว (มีปุ่ม ▶ ไว้เล่นบนมือถือ) และเมนูอยู่ด้านล่าง · รถ: แตะ = เล่นเลย</p>
+      <p class="muted small">เครื่องนี้ตอนนี้: {device === 'phone' ? 'มือถือ' : 'รถ/แท็บเล็ต'} · มือถือ: แตะวิดีโอ = เพิ่มในคิว (มีปุ่มเล่นแยกไว้เล่นบนมือถือ) และเมนูอยู่ด้านล่าง · รถ: แตะ = เล่นเลย</p>
     </>
   );
 }
@@ -528,7 +529,7 @@ export function Queue() {
       ) : (
         <>
           <div class="queue-actions">
-            <button class="btn primary" onClick={() => play(0)}>▶ เล่นคิว</button>
+            <button class="btn primary" onClick={() => play(0)}><Icon name="play" /> เล่นคิว</button>
             <button class="btn" onClick={clear}>ล้างคิว</button>
           </div>
           <ol class="queue-list">
@@ -541,9 +542,9 @@ export function Queue() {
                   <span class="queue-text"><span class="title">{v.title || v.id}</span><span class="meta">{v.channelTitle}</span></span>
                 </button>
                 <div class="queue-tools">
-                  <button class="btn" disabled={i === 0} onClick={() => move(i, -1)} title="เลื่อนขึ้น">▲</button>
-                  <button class="btn" disabled={i === videos.length - 1} onClick={() => move(i, 1)} title="เลื่อนลง">▼</button>
-                  <button class="btn" onClick={() => act(upNext.remove(v.id))} title="เอาออก">✕</button>
+                  <button class="btn" disabled={i === 0} onClick={() => move(i, -1)} aria-label="เลื่อนขึ้น" title="เลื่อนขึ้น"><Icon name="up" /></button>
+                  <button class="btn" disabled={i === videos.length - 1} onClick={() => move(i, 1)} aria-label="เลื่อนลง" title="เลื่อนลง"><Icon name="down" /></button>
+                  <button class="btn" onClick={() => act(upNext.remove(v.id))} aria-label="เอาออกจากคิว" title="เอาออก"><Icon name="close" /></button>
                 </div>
               </li>
             ))}
@@ -636,10 +637,13 @@ export function Settings({ me, onChange }) {
       <DriverList me={me} onChange={onChange} />
       <AutoplaySettings me={me} onChange={onChange} />
       <DeviceSetting />
-      <p>โควตา YouTube API วันนี้: {me.quota.used.toLocaleString()} / {me.quota.limit.toLocaleString()} ({pct}%)</p>
-      <div class="meter"><div style={{ width: `${Math.min(100, pct)}%` }} /></div>
       <SettingsForm onChange={onChange} />
-      <DebugLog />
+      <details class="advanced">
+        <summary>ขั้นสูง</summary>
+        <p>โควตา YouTube API วันนี้: {me.quota.used.toLocaleString()} / {me.quota.limit.toLocaleString()} ({pct}%)</p>
+        <div class="meter"><div style={{ width: `${Math.min(100, pct)}%` }} /></div>
+        <DebugLog />
+      </details>
       <button class="btn big" onClick={logout}>ออกจากระบบแอป</button>
     </div>
   );

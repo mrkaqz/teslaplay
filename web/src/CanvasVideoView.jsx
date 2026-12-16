@@ -4,6 +4,7 @@ import { note } from './log.js';
 import { api } from './api.js';
 import { downloadLabel, waitForDownload } from './download.js';
 import { SeekBar, Transport, useControl } from './components.jsx';
+import { Icon } from './icons.jsx';
 
 const SYNC_KEY = 'tp:syncMs';
 const storedSync = () => Number(localStorage.getItem(SYNC_KEY)) || 0;
@@ -148,7 +149,7 @@ export function CanvasVideoView({ id, duration = 0, start, posRef, bufferSec = 6
 
       {status === 'needTap' && (
         <div class="canvas-overlay">
-          <button class="btn primary round huge" onClick={() => engineRef.current?.play()}>▶</button>
+          <button class="btn primary round huge" aria-label="เล่น" onClick={() => engineRef.current?.play()}><Icon name="play" /></button>
         </div>
       )}
 
@@ -182,7 +183,7 @@ export function CanvasVideoView({ id, duration = 0, start, posRef, bufferSec = 6
         >
           <SeekBar time={time} duration={duration} loaded={loaded} onSeek={seekTo} onScrub={setScrub} />
           <button class="btn small-btn" onClick={() => setSyncOpen(!syncOpen)}>ซิงค์</button>
-          <button class="btn small-btn" aria-label={isFs ? 'ออกจากเต็มจอ' : 'เต็มจอ'} onClick={toggleFs}>{isFs ? '✕' : '⛶'}</button>
+          <button class="btn small-btn" aria-label={isFs ? 'ออกจากเต็มจอ' : 'เต็มจอ'} onClick={toggleFs}><Icon name={isFs ? 'fullscreen-exit' : 'fullscreen'} /></button>
         </Transport>
       </div>
     </div>

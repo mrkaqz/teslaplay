@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.7.0
+
+A new look, the familiar YouTube dark grey and red, made easier to read at a glance. Nothing changes in how it behaves.
+
+- **Colours**: page `#0F0F0F`, buttons and strips `#272727`, text `#F1F1F1` with `#AAAAAA` for the secondary text. Red `#CC0000` is for play, live and the main action (white text on it is 5.9:1); the brighter `#FF0000` is only the played part of the seek bar. The chosen tab, video/sound mode and quality are light chips, and "✓ ในคิว" is a light button, so red keeps one meaning.
+- **Shape and type**: 12 px pictures, pill-shaped buttons and tabs, round transport buttons. Sizes 16 / 20 / 26 / 34; on the car screen no text is under 18 px, except the Debug log box. Driver buttons are at least 48 px high.
+- **Icons**: one small SVG set replaces the emoji and arrow characters (📺 🎧 🏠 ⏮ ⏭ ⛶ ▶ ❚❚ ✕ ▲ ▼), which looked different on each device. Every icon-only button has an `aria-label`; keyboard focus is visible; `prefers-reduced-motion` is respected.
+- **Settings**: the sentence that said live streams always open as video is corrected (a live plays at the live edge, as video or as sound only), and the API quota and the Debug log moved into a closed **ขั้นสูง** section.
+- New screenshots in `docs/`.
+
 ## 1.6.0
 
 The car plays and the phone fills the queue; each gets the screen it needs. This release changes how it behaves; the new look comes in 1.7.0.
